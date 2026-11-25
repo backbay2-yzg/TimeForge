@@ -1,0 +1,10 @@
+PySide6
+pikepdf
+Pillow
+piexif
+olefile
+mutagen
+lxml
+python-dateutil
+pyinstaller
+pytest

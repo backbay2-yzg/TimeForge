@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TimeForge 使用指南 — 文件时间全链路修改与防还原工具</title>
+  <meta name="description" content="TimeForge 新手图文教程：Windows 文件时间全链路修改（NTFS、Office、PDF、EXIF、音视频）、保时间复制、NTFS 0x000a 保时间 ZIP 打包解压与备份一键还原。" />
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-soft: #F1F5F9;
+      --border: #E2E8F0;
+      --text: #0F172A;
+      --text-body: #334155;
+      --text-muted: #64748B;
+      --primary: #2563EB;
+      --primary-hover: #1D4ED8;
+      --primary-soft: #EFF6FF;
+      --primary-border: #BFDBFE;
+      --warn-bg: #FEF3C7;
+      --warn-text: #B45309;
+      --warn-border: #FDE68A;
+      --ok-bg: #DCFCE7;
+      --ok-text: #15803D;
+      --ok-border: #86EFAC;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text-body);
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+
+    /* Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 0 20px;
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 17px;
+    }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 14px;
+    }
+    .nav-links a {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .nav-links a:hover {
+      color: var(--text);
+      text-decoration: none;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      transition: all 0.15s ease;
+    }
+    .btn:hover {
+      background: var(--surface-soft);
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+      color: #FFFFFF;
+    }
+
+    /* Main Shell */
+    .shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 26px 20px 64px;
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+
+    /* Sidebar TOC */
+    .toc {
+      position: sticky;
+      top: 78px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 14px;
+      box-shadow: var(--shadow);
+    }
+    .toc-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin: 0 0 10px 8px;
+    }
+    .toc ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .toc li {
+      margin-bottom: 2px;
+    }
+    .toc a {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 13.5px;
+      color: var(--text-body);
+      font-weight: 500;
+    }
+    .toc a:hover {
+      background: var(--surface-soft);
+      text-decoration: none;
+    }
+    .toc a.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 700;
+    }
+    .toc .toc-sub {
+      padding-left: 20px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* Content Area */
+    main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px 28px;
+      box-shadow: var(--shadow);
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFF 100%);
+    }
+    .hero-tag {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--primary-border);
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.3;
+      color: var(--text);
+    }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 21px;
+      color: var(--text);
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 {
+      margin: 22px 0 10px;
+      font-size: 17px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 12px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 18px 0 22px;
+    }
+
+    .pill-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      margin: 16px 0;
+    }
+    .mini-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .mini-box strong {
+      display: block;
+      color: var(--text);
+      margin-bottom: 4px;
+      font-size: 14px;
+    }
+    .mini-box span {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* Steps Grid */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .step-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      background: var(--bg);
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .step-card h4 {
+      margin: 0 0 6px;
+      color: var(--text);
+      font-size: 15px;
+    }
+    .step-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-muted);
+    }
+
+    /* Callouts */
+    .callout {
+      padding: 12px 15px;
+      border-radius: 8px;
+      margin: 14px 0;
+      font-size: 14px;
+    }
+    .callout-info {
+      background: var(--primary-soft);
+      border: 1px solid var(--primary-border);
+      color: #1E40AF;
+    }
+    .callout-warn {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    /* Figures / Screenshots */
+    figure {
+      margin: 16px 0 18px;
+    }
+    figure img {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      cursor: zoom-in;
+      transition: transform 0.15s ease;
+    }
+    figure img:hover {
+      transform: translateY(-1px);
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+    .figure-compact img {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .figure-dialog img {
+      max-width: 460px;
+      margin: 0 auto;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 14px 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      background: var(--surface);
+    }
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg);
+      color: var(--text);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      border: 1px solid var(--warn-border);
+    }
+    .badge-ok {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      border: 1px solid var(--ok-border);
+    }
+
+    /* Code Blocks with Copy */
+    .code-box {
+      position: relative;
+      margin: 12px 0 16px;
+      background: #0F172A;
+      color: #E2E8F0;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .code-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      background: #1E293B;
+      font-size: 12px;
+      color: #94A3B8;
+    }
+    .copy-btn {
+      background: transparent;
+      border: 1px solid #475569;
+      color: #E2E8F0;
+      border-radius: 5px;
+      padding: 2px 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .copy-btn:hover {
+      background: #334155;
+    }
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: "Cascadia Code", "Consolas", monospace;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    code {
+      font-family: "Cascadia Code", "Consolas", monospace;
+      background: var(--surface-soft);
+      color: #0F172A;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+    pre code {
+      background: transparent;
+      color: inherit;
+      padding: 0;
+    }
+
+    /* Lists */
+    ul, ol {
+      margin: 8px 0 14px;
+      padding-left: 22px;
+    }
+    li {
+      margin-bottom: 6px;
+    }
+
+    /* FAQ Details */
+    details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 10px;
+      background: var(--bg);
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--text);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    summary::after {
+      content: "+";
+      font-size: 18px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    details[open] summary::after {
+      content: "−";
+    }
+    details p {
+      margin: 10px 0 0;
+      font-size: 14px;
+      color: var(--text-body);
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(15, 23, 42, 0.82);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .lightbox.open {
+      display: flex;
+    }
+    .lightbox-inner {
+      max-width: 1180px;
+      max-height: 92vh;
+      text-align: center;
+    }
+    .lightbox-inner img {
+      max-width: 100%;
+      max-height: 82vh;
+      border-radius: 8px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    }
+    .lightbox-caption {
+      color: #F8FAFC;
+      font-size: 13.5px;
+      margin-top: 10px;
+    }
+    .lightbox-close {
+      position: fixed;
+      top: 16px;
+      right: 20px;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(15, 23, 42, 0.7);
+      color: #FFFFFF;
+      font-size: 20px;
+      cursor: pointer;
+    }
+
+    footer {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 0 20px 36px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 960px) {
+      .shell {
+        grid-template-columns: 1fr;
+      }
+      .toc {
+        position: static;
+      }
+      .steps-grid {
+        grid-template-columns: 1fr;
+      }
+      .nav-links {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">T</span>
+        <span>TimeForge 使用指南</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#quickstart">3 步上手</a>
+        <a href="#batch">批量修改</a>
+        <a href="#copy">保时间复制</a>
+        <a href="#archive">压缩解压</a>
+        <a href="#backup">备份还原</a>
+        <a href="#install">安装打包</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">GitHub 源码</a>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="toc">
+      <div class="toc-title">文档目录</div>
+      <ul>
+        <li><a href="#why">为什么普通工具不够用</a></li>
+        <li><a href="#quickstart">小白 3 步快速上手</a></li>
+        <li><a href="#batch">1. 批量修改与检测</a></li>
+        <li><a class="toc-sub" href="#batch-detail">逐层检测与单独微调</a></li>
+        <li><a class="toc-sub" href="#batch-rules">4 种规则与高级选项</a></li>
+        <li><a href="#copy">2. 保时间复制</a></li>
+        <li><a href="#archive">3. 压缩 / 解压保时间</a></li>
+        <li><a href="#backup">4. 备份与一键还原</a></li>
+        <li><a href="#formats">支持的文件格式</a></li>
+        <li><a href="#install">安装运行与打包 EXE</a></li>
+        <li><a href="#faq">新手常见问题</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <!-- Hero -->
+      <section class="card hero" id="top">
+        <span class="hero-tag">Windows 桌面工具 · 全链路时间防残留</span>
+        <h1>TimeForge — 小白也能三步上手的文件时间修改工具</h1>
+        <p>
+          不仅能改 Windows 资源管理器看到的「创建时间 / 修改时间 / 访问时间」，还能深入同步 Word / Excel / PPT / WPS、PDF、图片 EXIF/XMP、音视频与 ZIP 内部隐藏的时间属性，并提供<strong>保时间复制</strong>、<strong>NTFS <code>0x000a</code> 保时间压缩包</strong>以及<strong>原地修改自动备份还原</strong>。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#quickstart">3 步快速上手</a>
+          <a class="btn" href="#install">源码运行 / 打包 EXE</a>
+          <a class="btn" href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">查看 GitHub 仓库</a>
+        </div>
+        <figure>
+          <img src="images/01-batch-home.png" alt="TimeForge 批量修改主页界面" />
+          <figcaption>TimeForge 主界面：左侧实时预览与旧年份残留检测，右侧简洁设置规则与输出方式（点击图片可放大）</figcaption>
+        </figure>
+      </section>
+
+      <!-- Why -->
+      <section class="card" id="why">
+        <h2>一、1 分钟看懂：为什么普通改时间工具不够用？</h2>
+        <p>很多工具只改表面时间，用起来经常“翻车”。TimeForge 把下面 4 个坑一次性解决：</p>
+        <div class="pill-grid">
+          <div class="mini-box">
+            <strong>1. 改外不改内</strong>
+            <span>右键打开 Word/PDF 属性或照片 EXIF 依然能看到旧年份。TimeForge 会同步改写文档与媒体内部元数据，并清理 PDF 历史痕迹。</span>
+          </div>
+          <div class="mini-box">
+            <strong>2. 复制后时间重置</strong>
+            <span>Windows 直接复制文件会让「创建时间」变成今天。内置「智能对齐基准」和「保时间复制」可避免这个问题。</span>
+          </div>
+          <div class="mini-box">
+            <strong>3. 发给别人就变今天</strong>
+            <span>微信/网盘传输或普通 ZIP 解压会丢失创建时间。TimeForge 写入 NTFS <code>0x000a</code> 扩展头，解压即可还原创建时间。</span>
+          </div>
+          <div class="mini-box">
+            <strong>4. 批量时间太整齐</strong>
+            <span>几十个文件精确到同一秒太假。高级选项支持随机抖动、按序步进、工作日时段随机、防撞秒与文件夹自然错开。</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quickstart -->
+      <section class="card" id="quickstart">
+        <h2>二、小白 3 步快速上手</h2>
+        <p>以最常见的需求为例：<strong>「把 2023 年的文件全部改成 2024 年，保留各自的月/日/时/分/秒」</strong>。</p>
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <h4>拖入文件或文件夹</h4>
+            <p>把文件或整个文件夹拖到左侧列表，软件自动扫描外层与内部隐藏时间，标出 <span class="badge badge-warn">含 2023</span> 的项。</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <h4>确认右侧规则与预览</h4>
+            <p>默认就是「局部替换 → 仅改年份 → 2024」，左侧表格会实时显示改完后的目标时间。</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <h4>点「开始修改」</h4>
+            <p>默认输出到旁边的 <code>输出_已修改时间</code> 新目录，原文件安全无损；完成后还可一键打包成保时间 ZIP。</p>
+          </div>
+        </div>
+        <div class="callout callout-info">
+          <strong>新手提示：</strong>只要不勾选「原地修改」，软件绝不会改动你的原始文件，随时可以放心试错。
+        </div>
+      </section>
+
+      <!-- Module 1: Batch -->
+      <section class="card" id="batch">
+        <h2>三、功能详解 1：批量修改与检测</h2>
+        <p>软件打开后默认就在「批量修改」页，左边看文件与检测结果，右边调规则。</p>
+        <ul>
+          <li><strong>一键全选 / 反选</strong>：点击表头左上角的蓝色小方框即可全选或取消全选；也可以单独勾选某几行。</li>
+          <li><strong>状态列一目了然</strong>：<span class="badge badge-warn">含 2023 (4)</span> 表示在该文件外层或内部发现了 4 处旧年份痕迹；<span class="badge badge-ok">正常</span> 表示未检测到旧年份残留。</li>
+        </ul>
+
+        <h3 id="batch-detail">查看内部隐藏时间 &amp; 单独微调某个文件</h3>
+        <ul>
+          <li><strong>查看全链路详情</strong>：<strong>双击第 5 列「检测 / 状态」</strong>（或右键 →「查看全链路时间详情」），就能看到 NTFS、Office 元数据、内部 ZIP 条目等每一层的具体时间。</li>
+          <li><strong>单独微调某一行</strong>：<strong>双击该行其他列</strong>（或右键 →「手动微调此文件时间」），可以单独覆盖该文件的创建时间、修改时间与访问时间，优先级高于右侧批量规则。</li>
+        </ul>
+        <figure class="figure-compact">
+          <img src="images/03-inspect-detail.png" alt="全链路时间检测详情弹窗" />
+          <figcaption>双击状态列打开「全链路时间检测详情」，逐层排查外部与内部元数据残留</figcaption>
+        </figure>
+        <figure class="figure-dialog">
+          <img src="images/04-manual-override.png" alt="单文件手动微调时间弹窗" />
+          <figcaption>双击文件行即可针对单个文件微调目标时间，或随时点击「恢复规则计算」</figcaption>
+        </figure>
+
+        <h3 id="batch-rules">右侧 4 种时间规则与「高级选项」</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>模式</th>
+                <th>适用场景</th>
+                <th>操作说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>局部替换</strong>（默认）</td>
+                <td>只改年份/年月/日期，保留原来的时分秒</td>
+                <td>支持 5 档精度：<code>仅改年份</code>、<code>改年月</code>、<code>改年月日</code>、<code>改年月日时</code>、<code>改年月日时分</code>，2 月 29 日与月末日期自动顺延</td>
+              </tr>
+              <tr>
+                <td><strong>时间平移</strong></td>
+                <td>所有文件统一往后推或往前挪</td>
+                <td>分别填写 <code>年 / 天 / 时 / 分</code> 的偏移数（正数往后，负数往前）</td>
+              </tr>
+              <tr>
+                <td><strong>固定时间</strong></td>
+                <td>统一改成完全一样的指定时刻</td>
+                <td>分别填写目标创建时间、修改时间和访问时间</td>
+              </tr>
+              <tr>
+                <td><strong>区间随机</strong></td>
+                <td>在指定日期段内随机生成逼真办公时间</td>
+                <td>可限制「仅限工作日」和「工作时段（如 09:00 至 18:00）」，点右上角「重新随机」可随时刷新</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <figure>
+          <img src="images/02-batch-advanced.png" alt="批量修改展开高级选项与区间随机" />
+          <figcaption>点击「高级选项」展开防雷同分散（随机抖动/顺序递增/防撞秒）、基准对齐与深度防残留清理开关</figcaption>
+        </figure>
+        <ul>
+          <li><strong>防雷同分散</strong>：支持随机抖动（±秒/分/时/天）、按文件名或原时间顺序步进递增、创=改时自动补充合理编辑耗时、自动防撞秒，以及文件夹创建时间比内部最早文件早 5~60 秒的自然错开。</li>
+          <li><strong>深度防残留</strong>：默认开启重写 Office 内部 ZIP 条目时间、清理 PDF 增量修订与 XMP 历史轨迹、同步目录时间；如文档正文有批注或修订日期，界面会弹窗条提示你按需勾选平移。</li>
+        </ul>
+      </section>
+
+      <!-- Module 2: Copy -->
+      <section class="card" id="copy">
+        <h2>四、功能详解 2：保时间复制</h2>
+        <p>当你需要把文件或整个目录树复制到别处，但又不想让 Windows 把新副本的「创建时间」重置成今天时，切换到顶部 <strong>「保时间复制」</strong>。</p>
+        <figure>
+          <img src="images/05-copy-preserve.png" alt="保时间复制界面" />
+          <figcaption>保时间复制支持「原样保留」「偏移微调」「顺序递增」「区间随机」，复制后自动校验时间</figcaption>
+        </figure>
+        <ol>
+          <li>拖入要复制的文件或文件夹，上方来源条和主表会立即列出所有文件与各级目录。</li>
+          <li>选择模式：想要 1:1 完美克隆选<strong>「原样保留」</strong>；想边复制边调整时间可选<strong>「偏移微调 / 顺序递增 / 区间随机」</strong>。</li>
+          <li>确认目标路径并点击<strong>「开始复制」</strong>，完成后可直接点「将结果打包为保时间 ZIP」。</li>
+        </ol>
+      </section>
+
+      <!-- Module 3: Archive -->
+      <section class="card" id="archive">
+        <h2>五、功能详解 3：压缩 / 解压（跨电脑传文件不丢时间）</h2>
+        <div class="callout callout-warn">
+          <strong>非常重要：</strong>普通压缩工具只记修改时间，微信/QQ/网盘直接传文件更是会把「创建时间」重置为对方接收当天。需要发给别人且保留创建时间时，务必在这里打包为保时间 ZIP！
+        </div>
+        <figure>
+          <img src="images/06-archive-pack.png" alt="保时间压缩打包子页" />
+          <figcaption>「压缩打包」：原生写入 NTFS 0x000a + 0x5455 时间头，默认同步压缩包自身时间为内部最新时间</figcaption>
+        </figure>
+        <figure>
+          <img src="images/07-archive-extract.png" alt="保时间解压还原子页" />
+          <figcaption>「解压还原」：逐项还原文件夹与文件的创建时间、修改时间，并给出绿色「已还原」校验状态</figcaption>
+        </figure>
+        <ul>
+          <li><strong>打包</strong>：拖入文件或文件夹，默认选用内置 <code>ZIP（原生保时间）</code> 即可，无需安装额外软件；7-Zip、WinRAR 或本软件的「解压还原」都能完整还原里面的创建时间。</li>
+          <li><strong>7z 可选增强</strong>：如果本机已安装 7-Zip，软件会自动识别（也可点右上角「配置 7z.exe」手动指定），解锁 <code>.7z</code> 格式保创建时间打包与解压。</li>
+        </ul>
+      </section>
+
+      <!-- Module 4: Backup -->
+      <section class="card" id="backup">
+        <h2>六、功能详解 4：备份与一键还原</h2>
+        <p>如果你在批量修改时选择了<strong>「原地修改」</strong>并保持勾选<strong>「修改前自动备份」</strong>，软件会在动手改文件之前，把原文件内容、文件属性（含只读）和原本的创建时间/修改时间/访问时间完整备份到本机 <code>%LOCALAPPDATA%\TimeForge\backups</code>。</p>
+        <figure>
+          <img src="images/08-backup-restore.png" alt="备份还原界面" />
+          <figcaption>选中一条备份记录后，点击右上角「一键还原」即可恢复原本的文件内容与时间戳</figcaption>
+        </figure>
+      </section>
+
+      <!-- Supported Formats -->
+      <section class="card" id="formats">
+        <h2>七、支持的文件格式与修改层级</h2>
+        <p>软件通过文件魔数（Magic Bytes）与扩展名双重识别，即使后缀改错了也能准确处理：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>文件类别</th>
+                <th>支持格式</th>
+                <th>同步改写与清理的层级</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Office 新版 (OOXML)</strong></td>
+                <td><code>.docx</code> <code>.xlsx</code> <code>.pptx</code> <code>.docm</code> <code>.xlsm</code> <code>.pptm</code> <code>.dotx</code> <code>.xltx</code> <code>.potx</code> 新版 <code>.wps</code> <code>.et</code> <code>.dps</code></td>
+                <td><code>docProps/core.xml</code>、内部 ZIP 全部 XML 条目时间、可选正文批注/修订日期、Win32 NTFS</td>
+              </tr>
+              <tr>
+                <td><strong>Office 旧版 (OLE2)</strong></td>
+                <td><code>.doc</code> <code>.xls</code> <code>.ppt</code> <code>.dot</code> <code>.xlt</code> <code>.pot</code> 旧版 <code>.wps</code> <code>.et</code> <code>.dps</code></td>
+                <td><code>\x05SummaryInformation</code> 复合流 FILETIME（支持 MiniFAT 小流修补）、Win32 NTFS</td>
+              </tr>
+              <tr>
+                <td><strong>PDF 文档</strong></td>
+                <td><code>.pdf</code></td>
+                <td><code>/Info</code> 字典（保留原 Producer/Creator）、XMP 元数据、清理 <code>xmpMM:History</code> 与增量历史段、Win32 NTFS</td>
+              </tr>
+              <tr>
+                <td><strong>图片（无损）</strong></td>
+                <td><code>.jpg</code> <code>.jpeg</code> <code>.png</code> <code>.webp</code> <code>.tiff</code> <code>.tif</code></td>
+                <td>EXIF（含 GPSDateStamp）、XMP、PNG <code>tIME</code>/文本块、TIFF Tag 306（不重编码图像像素）、Win32 NTFS</td>
+              </tr>
+              <tr>
+                <td><strong>音视频媒体</strong></td>
+                <td><code>.mp4</code> <code>.mov</code> <code>.m4a</code> <code>.m4v</code> <code>.3gp</code> <code>.mp3</code> <code>.flac</code> <code>.ogg</code></td>
+                <td>ISO-BMFF <code>mvhd</code>/<code>tkhd</code>/<code>mdhd</code> 原子（v0/v1）、ID3v2、FLAC/Vorbis 标签、Win32 NTFS</td>
+              </tr>
+              <tr>
+                <td><strong>ZIP 压缩包</strong></td>
+                <td><code>.zip</code></td>
+                <td>重写压缩包内部各条目的 DOS 时间与 NTFS <code>0x000a</code> / <code>0x5455</code> 扩展头、Win32 NTFS</td>
+              </tr>
+              <tr>
+                <td><strong>普通文件 &amp; 目录</strong></td>
+                <td><code>.txt</code> 等任意文件与文件夹</td>
+                <td>Win32 API 精确设置创建/修改/访问时间（自动兼容只读文件；目录自底向上因果错开）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Install & Build -->
+      <section class="card" id="install">
+        <h2>八、安装运行与打包 EXE 教程</h2>
+        <p><strong>系统要求</strong>：Windows 10 / 11，Python 3.10 及以上版本。</p>
+
+        <h3>1. 源码启动</h3>
+        <div class="code-box">
+          <div class="code-hdr">
+            <span>PowerShell</span>
+            <button class="copy-btn" data-copy="git clone https://github.com/backbay2-yzg/TimeForge.git&#10;cd TimeForge&#10;python -m venv .venv&#10;.\.venv\Scripts\Activate.ps1&#10;pip install -r requirements.txt&#10;python main.py">复制</button>
+          </div>
+          <pre><code>git clone https://github.com/backbay2-yzg/TimeForge.git
+cd TimeForge
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python main.py</code></pre>
+        </div>
+        <p>虚拟环境建好之后，下次也可以直接双击项目里的 <code>run.bat</code> 启动界面。</p>
+
+        <h3>2. 一键打包为独立免安装 TimeForge.exe</h3>
+        <div class="code-box">
+          <div class="code-hdr">
+            <span>PowerShell</span>
+            <button class="copy-btn" data-copy=".\build_exe.ps1">复制</button>
+          </div>
+          <pre><code>.\build_exe.ps1</code></pre>
+        </div>
+        <p>打包完成后会在 <code>dist\TimeForge.exe</code> 生成单文件可执行程序，拷到其他 Windows 电脑无需安装 Python 即可直接双击使用。</p>
+
+        <h3>3. 运行自动化测试与自检</h3>
+        <div class="code-box">
+          <div class="code-hdr">
+            <span>PowerShell</span>
+            <button class="copy-btn" data-copy=".\.venv\Scripts\python.exe -m pytest -q&#10;.\.venv\Scripts\python.exe main.py --smoke-test">复制</button>
+          </div>
+          <pre><code>.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe main.py --smoke-test</code></pre>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="card" id="faq">
+        <h2>九、新手常见问题（FAQ）</h2>
+
+        <details open>
+          <summary>为什么我改了文件时间，Word/PDF 打开看属性还是去年的？</summary>
+          <p>普通工具只改外层文件系统时间，文档内部还存着 <code>core.xml</code> 或 PDF <code>/Info</code>、XMP 创建日期。用 TimeForge 批量修改会外层与内部元数据一起同步更新，还可以双击状态列核对每一层。</p>
+        </details>
+
+        <details>
+          <summary>为什么改完文件直接发微信或传网盘后，对方看到创建时间变成今天？</summary>
+          <p>跨设备传输文件时，接收端系统会重新创建文件并写入当天时间为「创建时间」。请使用 TimeForge 的<strong>「压缩 / 解压 → 压缩打包」</strong>生成保时间 ZIP 再传输，对方使用 7-Zip、WinRAR 或本软件的「解压还原」即可完整恢复创建时间。</p>
+        </details>
+
+        <details>
+          <summary>改完提示“仍有旧年份提示（批注/修订日期）”怎么办？</summary>
+          <p>这表示外层和属性栏时间已经修改完成，仅文档正文的批注或修订记录里还有旧日期。如需一并修改，展开右侧<strong>「高级选项」</strong>，勾选<strong>「一并平移 Office 正文批注/修订日期」</strong>后再执行一次即可。</p>
+        </details>
+
+        <details>
+          <summary>一批文件原本时间一模一样，怎么改才显得更真实自然？</summary>
+          <p>展开右侧<strong>「高级选项 → 防雷同分散」</strong>，开启「随机抖动」或「顺序递增」，再勾选「创=改时自动生成耗时」与「自动去重防撞秒」；默认开启的「文件夹自然错开」也会确保目录时间合理早于/晚于内部文件。</p>
+        </details>
+
+        <details>
+          <summary>选了「原地修改」不小心改错了能反悔吗？</summary>
+          <p>可以。只要没有取消勾选「修改前自动备份」，打开顶部<strong>「备份还原」</strong>标签，选中对应记录点击<strong>「一键还原」</strong>就能彻底恢复原文件内容与原时间戳。</p>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div class="lightbox" id="lightbox" aria-hidden="true">
+    <button class="lightbox-close" id="lightboxClose" aria-label="关闭大图">&times;</button>
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="" />
+      <div class="lightbox-caption" id="lightboxCaption"></div>
+    </div>
+  </div>
+
+  <footer>
+    TimeForge · 开源于 <a href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">GitHub</a>
+  </footer>
+
+  <script>
+    // Copy command buttons
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy") || "";
+        try {
+          await navigator.clipboard.writeText(text);
+          const orig = btn.textContent;
+          btn.textContent = "已复制";
+          setTimeout(() => { btn.textContent = orig; }, 1500);
+        } catch (err) {
+          btn.textContent = "请手动复制";
+        }
+      });
+    });
+
+    // Screenshot lightbox
+    const lb = document.getElementById("lightbox");
+    const lbImg = document.getElementById("lightboxImg");
+    const lbCap = document.getElementById("lightboxCaption");
+    const lbClose = document.getElementById("lightboxClose");
+
+    document.querySelectorAll("figure img").forEach((img) => {
+      img.addEventListener("click", () => {
+        lbImg.src = img.src;
+        lbImg.alt = img.alt;
+        const fig = img.closest("figure");
+        const cap = fig ? fig.querySelector("figcaption") : null;
+        lbCap.textContent = cap ? cap.textContent : img.alt;
+        lb.classList.add("open");
+        lb.setAttribute("aria-hidden", "false");
+      });
+    });
+
+    function closeLightbox() {
+      lb.classList.remove("open");
+      lb.setAttribute("aria-hidden", "true");
+    }
+    lbClose.addEventListener("click", closeLightbox);
+    lb.addEventListener("click", (e) => {
+      if (e.target === lb) closeLightbox();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && lb.classList.contains("open")) closeLightbox();
+    });
+
+    // Sidebar TOC active scroll spy
+    const tocLinks = Array.from(document.querySelectorAll(".toc a"));
+    const targets = tocLinks
+      .map((a) => document.querySelector(a.getAttribute("href")))
+      .filter(Boolean);
+
+    function syncToc() {
+      const y = window.scrollY + 110;
+      let activeIdx = 0;
+      targets.forEach((el, idx) => {
+        if (el.offsetTop <= y) activeIdx = idx;
+      });
+      tocLinks.forEach((link, idx) => {
+        link.classList.toggle("active", idx === activeIdx);
+      });
+    }
+    window.addEventListener("scroll", syncToc, { passive: true });
+    syncToc();
+  </script>
+</body>
+</html>
