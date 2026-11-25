@@ -1497,3 +1497,214 @@ def test_gui_refactored_layout_and_controls(
     assert at.sub_nav_group.button(0).isChecked()
 
     win.close()
+
+
+def test_ole2_utc_local_hour_preservation(tmp_path: Path) -> None:
+    doc_p = tmp_path / "tz_check.doc"
+    local_c = ensure_local_dt(datetime(2023, 2, 10, 9, 15, 0))
+    local_m = ensure_local_dt(datetime(2023, 2, 12, 16, 30, 0))
+    _make_minimal_ole2_doc(doc_p, local_c, local_m)
+    set_file_times(doc_p, TimestampSet(created=local_c, modified=local_m, accessed=local_m))
+
+    insp = inspect_file(doc_p, old_year_watch="2023")
+    assert insp.internal_created is not None
+    assert insp.internal_modified is not None
+    assert insp.internal_created.hour == local_c.hour
+    assert insp.internal_modified.hour == local_m.hour
+
+    out_dir = tmp_path / "out_ole2_tz"
+    rule = TimeRule(mode=RuleMode.YEAR_REPLACE, target_year=2024, old_year_watch="2023")
+    opts = ProcessOptions(output_mode="output_dir", output_dir=out_dir)
+    plan = [FilePlanItem(inspection=insp, computed_target=compute_target_timestamps(insp, rule))]
+    results = process_batch(plan, rule, opts)
+    assert len(results) == 1 and results[0].success
+    out_times = get_file_times(results[0].dst_path)
+    assert out_times.created.year == 2024 and out_times.created.hour == local_c.hour
+    assert out_times.modified.year == 2024 and out_times.modified.hour == local_m.hour
+
+
+def test_flat_output_collision_dedup_batch_and_copy(tmp_path: Path) -> None:
+    dir_a = tmp_path / "src" / "dir_a"
+    dir_b = tmp_path / "src" / "dir_b"
+    dir_a.mkdir(parents=True)
+    dir_b.mkdir(parents=True)
+    f_a = dir_a / "readme.txt"
+    f_b = dir_b / "readme.txt"
+    f_a.write_text("FROM_A", encoding="utf-8")
+    f_b.write_text("FROM_B", encoding="utf-8")
+    ts = TimestampSet(
+        datetime(2023, 6, 1, 9, 0, 0),
+        datetime(2023, 6, 1, 10, 0, 0),
+        datetime(2023, 6, 1, 10, 0, 0),
+    )
+    set_file_times(f_a, ts)
+    set_file_times(f_b, ts)
+
+    # Batch flat output
+    out_batch = tmp_path / "flat_batch"
+    rule = TimeRule(mode=RuleMode.YEAR_REPLACE, target_year=2024, old_year_watch="2023")
+    opts = ProcessOptions(
+        output_mode="output_dir",
+        output_dir=out_batch,
+        preserve_folder_structure=False,
+    )
+    plan = [
+        FilePlanItem(inspection=inspect_file(p, "2023"))
+        for p in (f_a, f_b)
+    ]
+    for it in plan:
+        it.computed_target = compute_target_timestamps(it.inspection, rule)
+    res_batch = process_batch(plan, rule, opts)
+    assert len(res_batch) == 2 and all(r.success for r in res_batch)
+    assert (out_batch / "readme.txt").read_text(encoding="utf-8") == "FROM_A"
+    assert (out_batch / "readme (2).txt").read_text(encoding="utf-8") == "FROM_B"
+
+    # Copy flat output
+    out_copy = tmp_path / "flat_copy"
+    copy_opts = CopyOptions(mode=CopyTimeMode.EXACT, preserve_structure=False)
+    copy_plan = build_copy_plan([f_a, f_b], out_copy, copy_opts)
+    assert len(copy_plan) == 2
+    copy_res = execute_copy_plan(copy_plan, copy_opts)
+    assert len(copy_res) == 2 and all(r["matched"] for r in copy_res)
+    assert (out_copy / "readme.txt").read_text(encoding="utf-8") == "FROM_A"
+    assert (out_copy / "readme (2).txt").read_text(encoding="utf-8") == "FROM_B"
+
+
+def test_output_dir_readonly_and_failed_cleanup(tmp_path: Path) -> None:
+    src_root = tmp_path / "src_mix"
+    ok_sub = src_root / "ok_sub"
+    bad_sub = src_root / "bad_sub"
+    ok_sub.mkdir(parents=True)
+    bad_sub.mkdir(parents=True)
+
+    ro_f = ok_sub / "ro.txt"
+    ro_f.write_text("readonly", encoding="utf-8")
+    set_file_times(
+        ro_f,
+        TimestampSet(datetime(2023, 3, 1, 9, 0, 0), datetime(2023, 3, 1, 10, 0, 0), datetime(2023, 3, 1, 10, 0, 0)),
+    )
+    set_file_attributes(ro_f, get_file_attributes(ro_f) | FILE_ATTRIBUTE_READONLY)
+
+    bad_pdf = bad_sub / "corrupt.pdf"
+    bad_pdf.write_bytes(b"%PDF-1.4\nBROKEN")
+    set_file_times(
+        bad_pdf,
+        TimestampSet(datetime(2023, 3, 1, 9, 0, 0), datetime(2023, 3, 1, 10, 0, 0), datetime(2023, 3, 1, 10, 0, 0)),
+    )
+
+    out_dir = tmp_path / "out_mix"
+    rule = TimeRule(mode=RuleMode.YEAR_REPLACE, target_year=2024, old_year_watch="2023")
+    opts = ProcessOptions(output_mode="output_dir", output_dir=out_dir, preserve_folder_structure=True)
+    plan = []
+    for p in (ro_f, bad_pdf):
+        insp = inspect_file(p, "2023")
+        plan.append(FilePlanItem(inspection=insp, computed_target=compute_target_timestamps(insp, rule)))
+    results = process_batch(plan, rule, opts)
+
+    assert results[0].success and results[0].dst_path.exists()
+    assert get_file_attributes(results[0].dst_path) & FILE_ATTRIBUTE_READONLY
+    assert not results[1].success
+    assert not results[1].dst_path.exists()
+    assert not (out_dir / "bad_sub").exists()
+    set_file_attributes(ro_f, get_file_attributes(ro_f) & ~FILE_ATTRIBUTE_READONLY)
+    set_file_attributes(results[0].dst_path, get_file_attributes(results[0].dst_path) & ~FILE_ATTRIBUTE_READONLY)
+
+
+def test_gui_post_inspect_random_lock_watch_year_and_tab_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time as time_mod
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMessageBox
+    from src.ui.widgets.drop_table import DropTableWidget
+    from src.ui.widgets.inspect_dialog import InspectDialog
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
+
+    src_root = tmp_path / "my_project"
+    sub = src_root / "nested"
+    sub.mkdir(parents=True)
+    f1 = sub / "sample.pdf"
+    pdf = pikepdf.Pdf.new()
+    pdf.add_blank_page()
+    pdf.docinfo["/CreationDate"] = "D:20230510100000+08'00'"
+    pdf.docinfo["/ModDate"] = "D:20230510110000+08'00'"
+    pdf.save(f1)
+    set_file_times(
+        f1,
+        TimestampSet(datetime(2023, 5, 10, 10, 0, 0), datetime(2023, 5, 10, 11, 0, 0), datetime(2023, 5, 10, 11, 0, 0)),
+    )
+
+    win = MainWindow(backup_mgr=BackupManager(tmp_path / "bak"))
+    win.scan_paths_sync([src_root])
+
+    # 1. Output dir suggested next to dropped root folder (not inside sub/)
+    assert Path(win.rule_panel.edit_out_dir.text()) == tmp_path / "输出_已修改时间"
+
+    # 2. Changing watch year re-evaluates findings without rescan & keeps random preview intact
+    win.rule_panel.mode_group.button(3).click()
+    preview_c = win.drop_table.plan_items[0].effective_target.created
+    win.rule_panel.edit_watch_year.setText("2022")
+    assert "正常" in win.drop_table.item(0, DropTableWidget.COL_STATUS).text()
+    assert not win.drop_table.plan_items[0].inspection.has_warnings
+    assert win.drop_table.plan_items[0].effective_target.created == preview_c
+
+    win.rule_panel.edit_watch_year.setText("2023")
+    assert win.drop_table.plan_items[0].inspection.has_warnings
+
+    # 3. Start process preserves previewed random timestamp (no re-roll!)
+    out_rand = tmp_path / "out_rand"
+    win.rule_panel.edit_out_dir.setText(str(out_rand))
+    win._start_process()
+    while win._process_worker and win._process_worker.isRunning():
+        app.processEvents()
+        time_mod.sleep(0.02)
+    for _ in range(15):
+        app.processEvents()
+    written_pdf = out_rand / "sample.pdf"
+    assert written_pdf.exists()
+    assert get_file_times(written_pdf).created == preview_c
+
+    # 4. Post-edit InspectDialog opens post_inspection (not stale 2023)
+    captured = {}
+    def _fake_exec(self_dlg):
+        from PySide6.QtWidgets import QTableWidget
+        tbl = self_dlg.findChild(QTableWidget)
+        captured["first_row"] = [tbl.item(0, c).text() for c in range(tbl.columnCount())]
+        return 0
+    monkeypatch.setattr(InspectDialog, "exec", _fake_exec)
+    win._open_inspect_dialog(0)
+    assert captured["first_row"][2].startswith("2024-")
+    assert captured["first_row"][4] == "正常"
+
+    # 5. ArchiveTab: re-pack resets stale edit_ext_dst & plain DOS ZIP shows "仅 DOS 精度"
+    at = win.page_archive
+    at._update_extract_src(tmp_path / "first.zip", force_dst_reset=True)
+    assert Path(at.edit_ext_dst.text()) == tmp_path / "first_已还原时间"
+    at._on_pack_finished(
+        {
+            "archive_path": tmp_path / "second.zip",
+            "file_count": 1,
+            "dir_count": 0,
+            "archive_times": TimestampSet(datetime(2024, 1, 1), datetime(2024, 1, 1), datetime(2024, 1, 1)),
+        }
+    )
+    assert Path(at.edit_ext_src.text()) == tmp_path / "second.zip"
+    assert Path(at.edit_ext_dst.text()) == tmp_path / "second_已还原时间"
+
+    dos_zip = tmp_path / "dos_plain.zip"
+    with zipfile.ZipFile(dos_zip, "w") as zf:
+        zf.writestr(zipfile.ZipInfo("a.txt", date_time=(2023, 6, 1, 10, 0, 0)), b"hi")
+    ext_res = extract_preserving_zip(dos_zip, tmp_path / "ext_dos")
+    assert ext_res[0]["has_extended_time"] is False
+    at._on_ext_finished(ext_res)
+    assert at.ext_table.item(0, 3).text() == "仅 DOS 精度"
+
+    # 6. BackupTab table formatting
+    bt = win.page_backup
+    assert bt.table.wordWrap() is False
+    assert bt.table.textElideMode() == Qt.TextElideMode.ElideMiddle
+
+    win.close()

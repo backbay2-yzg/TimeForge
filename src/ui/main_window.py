@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -23,8 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.backup_manager import BackupManager
-from src.core.models import FileInspection, FilePlanItem, ProcessResult
-from src.core.processor import expand_input_paths, inspect_file
+from src.core.models import FileInspection, FilePlanItem, ProcessResult, TimeRule
+from src.core.processor import expand_input_paths, inspect_file, reapply_watch_year
 from src.core.rule_engine import compute_batch_targets
 from src.ui.widgets.archive_tab import ArchiveTab
 from src.ui.widgets.backup_tab import BackupTab
@@ -50,6 +51,8 @@ class MainWindow(QMainWindow):
         self._process_worker: Optional[ProcessWorker] = None
         self._last_output_paths: list[Path] = []
         self._last_output_root: Optional[Path] = None
+        self._last_scan_roots: list[Path] = []
+        self._last_preview_rule: Optional[TimeRule] = None
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -195,6 +198,7 @@ class MainWindow(QMainWindow):
         self.rule_panel = RulePanel()
         self.rule_panel.ruleChanged.connect(self.recompute_preview)
         self.rule_panel.rerollRequested.connect(self.recompute_preview)
+        self.rule_panel.watchYearChanged.connect(self._on_watch_year_changed)
         self.btn_reroll = self.rule_panel.btn_reroll
         rp_lay.addWidget(self.rule_panel, 1)
 
@@ -239,6 +243,8 @@ class MainWindow(QMainWindow):
         self.drop_table.clear_all()
         self._last_output_paths.clear()
         self._last_output_root = None
+        self._last_scan_roots.clear()
+        self._last_preview_rule = None
         self.btn_pack_results.setEnabled(False)
         self.btn_pack_results.setVisible(False)
         self.rule_panel.update_revision_notice(0, 0)
@@ -253,6 +259,7 @@ class MainWindow(QMainWindow):
     def scan_paths(self, raw_paths: list[Path]) -> None:
         if self._scan_worker and self._scan_worker.isRunning():
             return
+        self._last_scan_roots = [Path(os.path.abspath(os.fspath(p))) for p in raw_paths]
         rule = self.rule_panel.build_rule()
         self._set_batch_busy(True, "正在扫描并解析文件各层时间戳...")
         self._scan_worker = ScanWorker(raw_paths, old_year_watch=rule.old_year_watch)
@@ -263,6 +270,7 @@ class MainWindow(QMainWindow):
 
     def scan_paths_sync(self, raw_paths: list[Path]) -> None:
         """Synchronous helper used in automated tests and smoke checks."""
+        self._last_scan_roots = [Path(os.path.abspath(os.fspath(p))) for p in raw_paths]
         rule = self.rule_panel.build_rule()
         files = expand_input_paths(raw_paths)
         inspections = [inspect_file(fp, old_year_watch=rule.old_year_watch) for fp in files]
@@ -273,15 +281,27 @@ class MainWindow(QMainWindow):
         if not inspections:
             self.lbl_batch_status.setText("未在所选路径下发现文件。")
             return
-        self.rule_panel.suggest_default_output_dir(inspections[0].path)
+        anchor = self._last_scan_roots[0] if self._last_scan_roots else inspections[0].path
+        self.rule_panel.suggest_default_output_dir(anchor)
         watch = self.rule_panel.edit_watch_year.text().strip()
         self.drop_table.add_or_update_inspections(inspections, watch_year=watch)
         self.recompute_preview()
         self.lbl_batch_status.setText(f"扫描完成，已载入 {len(inspections)} 个文件。")
 
+    def _on_watch_year_changed(self, watch: str) -> None:
+        for item in self.drop_table.plan_items:
+            reapply_watch_year(item.inspection, watch)
+        for res in self.drop_table.row_results.values():
+            if res.post_inspection is not None:
+                reapply_watch_year(res.post_inspection, watch)
+        self.drop_table.refresh_rows(watch_year=watch)
+        self._update_summary()
+
     def recompute_preview(self) -> None:
         rule = self.rule_panel.build_rule()
         items = self.drop_table.plan_items
+        for item in items:
+            reapply_watch_year(item.inspection, rule.old_year_watch)
         computed = compute_batch_targets([it.inspection for it in items], rule)
         total_revs = 0
         files_with_revs = 0
@@ -290,6 +310,7 @@ class MainWindow(QMainWindow):
             if item.inspection.revision_dates_count > 0:
                 total_revs += item.inspection.revision_dates_count
                 files_with_revs += 1
+        self._last_preview_rule = replace(rule, old_year_watch="")
         self.rule_panel.update_revision_notice(total_revs, files_with_revs)
         self.drop_table.refresh_rows(watch_year=rule.old_year_watch)
         self._update_summary()
@@ -311,8 +332,17 @@ class MainWindow(QMainWindow):
 
     def _open_inspect_dialog(self, row: int) -> None:
         if 0 <= row < len(self.drop_table.plan_items):
-            insp = self.drop_table.plan_items[row].inspection
+            item = self.drop_table.plan_items[row]
+            res = self.drop_table.row_results.get(
+                os.path.normcase(str(item.inspection.path))
+            )
+            insp = (
+                res.post_inspection
+                if (res is not None and res.success and res.post_inspection is not None)
+                else item.inspection
+            )
             watch = self.rule_panel.edit_watch_year.text().strip()
+            reapply_watch_year(insp, watch)
             dlg = InspectDialog(insp, watch_year=watch, parent=self)
             dlg.exec()
 
@@ -361,7 +391,9 @@ class MainWindow(QMainWindow):
             if ans != QMessageBox.StandardButton.Yes:
                 return
 
-        self.recompute_preview()
+        rule_key = replace(rule, old_year_watch="")
+        if any(it.computed_target is None for it in active) or self._last_preview_rule != rule_key:
+            self.recompute_preview()
         self.drop_table.row_results.clear()
         self._set_batch_busy(True, "正在执行全链路时间修改...")
         self._process_worker = ProcessWorker(

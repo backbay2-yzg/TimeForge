@@ -30,7 +30,12 @@ from src.core.rule_engine import (
     derive_realistic_folder_times,
     natural_sort_key,
 )
-from src.core.win_fs import compute_relative_mappings, get_file_times, set_file_times
+from src.core.win_fs import (
+    compute_relative_mappings,
+    get_file_times,
+    make_unique_name,
+    set_file_times,
+)
 
 
 def _smart_copy_baseline(orig: TimestampSet) -> tuple[datetime, datetime]:
@@ -53,7 +58,14 @@ def _walk_copy_tree(
     files: list[tuple[Path, Path, str, TimestampSet]] = []
     dirs: dict[Path, tuple[Path, str, TimestampSet]] = {}
     dir_children: dict[Path, list[Path]] = {}
-    seen_files: set[str] = set()
+    seen_srcs: set[str] = set()
+    used_dst_names: dict[str, set[str]] = {}
+
+    def _dedup_dst_file(candidate: Path) -> Path:
+        parent_key = os.path.normcase(str(candidate.parent))
+        used = used_dst_names.setdefault(parent_key, set())
+        unique_name = make_unique_name(candidate.name, False, used)
+        return candidate.parent / unique_name
 
     def _add_child(parent_d: Path, child_p: Path) -> None:
         children = dir_children.setdefault(parent_d, [])
@@ -79,13 +91,16 @@ def _walk_copy_tree(
         if not src_item.exists():
             continue
         if src_item.is_file():
-            dst_file = dst_root / rel_base
-            fkey = os.path.normcase(str(dst_file))
-            if fkey in seen_files:
+            skey = os.path.normcase(str(src_item))
+            if skey in seen_srcs:
                 continue
-            seen_files.add(fkey)
+            seen_srcs.add(skey)
+            dst_file = _dedup_dst_file(dst_root / rel_base)
             orig_ts = get_file_times(src_item)
-            rel_disp = rel_base.as_posix()
+            try:
+                rel_disp = dst_file.relative_to(dst_root).as_posix()
+            except ValueError:
+                rel_disp = dst_file.name
             files.append((src_item, dst_file, rel_disp, orig_ts))
             if preserve_structure:
                 cur_src = src_item.parent
@@ -125,11 +140,11 @@ def _walk_copy_tree(
 
                 for fname in sorted(filenames):
                     sf = root_p / fname
-                    df = cur_dst_dir / fname
-                    fkey = os.path.normcase(str(df))
-                    if fkey in seen_files:
+                    skey = os.path.normcase(str(sf))
+                    if skey in seen_srcs:
                         continue
-                    seen_files.add(fkey)
+                    seen_srcs.add(skey)
+                    df = _dedup_dst_file(cur_dst_dir / fname)
                     orig_ts = get_file_times(sf)
                     try:
                         rel_disp = df.relative_to(dst_root).as_posix()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import struct
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -118,6 +118,13 @@ def _find_summary_property_offsets(stream_bytes: bytes) -> dict[int, int]:
     return offsets
 
 
+def _ole_utc_to_local(dt: datetime) -> datetime:
+    """Convert naive UTC datetime from olefile metadata to local timezone-aware datetime."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return ensure_local_dt(dt)
+
+
 class OLE2Handler(MetadataHandler):
     """Inspect and safely in-place patch OLE2 SummaryInformation timestamps."""
 
@@ -138,7 +145,7 @@ class OLE2Handler(MetadataHandler):
         with olefile.OleFileIO(path) as ole:
             meta = ole.get_metadata()
             if meta.create_time is not None:
-                internal_created = ensure_local_dt(meta.create_time)
+                internal_created = _ole_utc_to_local(meta.create_time)
                 findings.append(
                     TraceFinding(
                         layer="OLE2 元数据",
@@ -148,7 +155,7 @@ class OLE2Handler(MetadataHandler):
                     )
                 )
             if meta.last_saved_time is not None:
-                internal_modified = ensure_local_dt(meta.last_saved_time)
+                internal_modified = _ole_utc_to_local(meta.last_saved_time)
                 findings.append(
                     TraceFinding(
                         layer="OLE2 元数据",
@@ -158,7 +165,7 @@ class OLE2Handler(MetadataHandler):
                     )
                 )
             if meta.last_printed is not None:
-                lp = ensure_local_dt(meta.last_printed)
+                lp = _ole_utc_to_local(meta.last_printed)
                 findings.append(
                     TraceFinding(
                         layer="OLE2 元数据",

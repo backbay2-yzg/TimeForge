@@ -214,6 +214,7 @@ class DropTableWidget(QTableWidget):
             if key in existing_map:
                 idx = existing_map[key]
                 self.plan_items[idx].inspection = insp
+                self.row_results.pop(key, None)
             else:
                 self.plan_items.append(FilePlanItem(inspection=insp, selected=True))
                 existing_map[key] = len(self.plan_items) - 1

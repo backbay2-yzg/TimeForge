@@ -306,7 +306,7 @@ def extract_preserving_zip(
     dst_resolved = dst_dir.resolve()
 
     results: list[dict] = []
-    dir_records: dict[Path, TimestampSet] = {}
+    dir_records: dict[Path, tuple[TimestampSet, bool]] = {}
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         infos = zf.infolist()
@@ -322,13 +322,14 @@ def extract_preserving_zip(
 
             target = _safe_zip_target(dst_resolved, zi.filename)
             expected_times = parse_zip_extra_times(zi.extra)
+            has_extended_time = expected_times is not None
             if expected_times is None:
                 dt = dos_tuple_to_dt(zi.date_time)
                 expected_times = TimestampSet(created=dt, modified=dt, accessed=dt)
 
             if zi.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
-                dir_records[target] = expected_times
+                dir_records[target] = (expected_times, has_extended_time)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(zi, "r") as src_f, open(target, "wb") as out_f:
@@ -342,6 +343,7 @@ def extract_preserving_zip(
                         "is_dir": False,
                         "expected_times": expected_times,
                         "restored_times": restored_times,
+                        "has_extended_time": has_extended_time,
                         "matched": (
                             abs((expected_times.created - restored_times.created).total_seconds()) < 2.0
                             and abs((expected_times.modified - restored_times.modified).total_seconds()) < 2.0
@@ -351,7 +353,7 @@ def extract_preserving_zip(
 
     # Restore directory timestamps bottom-up so child writes don't clobber parent LastWriteTime.
     for dpath in sorted(dir_records.keys(), key=lambda p: len(p.parts), reverse=True):
-        expected_times = dir_records[dpath]
+        expected_times, has_extended_time = dir_records[dpath]
         set_file_times(dpath, expected_times)
         restored_times = get_file_times(dpath)
         results.append(
@@ -361,6 +363,7 @@ def extract_preserving_zip(
                 "is_dir": True,
                 "expected_times": expected_times,
                 "restored_times": restored_times,
+                "has_extended_time": has_extended_time,
                 "matched": (
                     abs((expected_times.created - restored_times.created).total_seconds()) < 2.0
                     and abs((expected_times.modified - restored_times.modified).total_seconds()) < 2.0
@@ -487,6 +490,7 @@ def extract_preserving_7z(
                     "is_dir": False,
                     "expected_times": ts,
                     "restored_times": ts,
+                    "has_extended_time": True,
                     "matched": True,
                 }
             )
@@ -500,6 +504,7 @@ def extract_preserving_7z(
                     "is_dir": True,
                     "expected_times": ts,
                     "restored_times": ts,
+                    "has_extended_time": True,
                     "matched": True,
                 }
             )

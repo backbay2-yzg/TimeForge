@@ -54,6 +54,7 @@ class RulePanel(QScrollArea):
 
     ruleChanged = Signal()
     rerollRequested = Signal()
+    watchYearChanged = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -549,7 +550,11 @@ class RulePanel(QScrollArea):
             self.chk_shift_revisions,
         ):
             chk.toggled.connect(lambda *_: self._emit_rule_changed())
-        self.edit_watch_year.textChanged.connect(lambda *_: self._emit_rule_changed())
+        self.edit_watch_year.textChanged.connect(self._on_watch_year_changed)
+
+    def _on_watch_year_changed(self, text: str) -> None:
+        self._update_advanced_summary()
+        self.watchYearChanged.emit(text.strip())
 
     def _emit_rule_changed(self) -> None:
         self._update_reroll_visibility()

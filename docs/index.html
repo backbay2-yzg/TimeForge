@@ -34,6 +34,7 @@
 
     html {
       scroll-behavior: smooth;
+      scroll-padding-top: 76px;
     }
 
     body {
@@ -993,16 +994,24 @@ python main.py</code></pre>
       .filter(Boolean);
 
     function syncToc() {
-      const y = window.scrollY + 110;
       let activeIdx = 0;
-      targets.forEach((el, idx) => {
-        if (el.offsetTop <= y) activeIdx = idx;
-      });
+      const atBottom =
+        window.innerHeight + window.scrollY >=
+        document.documentElement.scrollHeight - 4;
+      if (atBottom && targets.length > 0) {
+        activeIdx = targets.length - 1;
+      } else {
+        targets.forEach((el, idx) => {
+          if (el.getBoundingClientRect().top <= 115) activeIdx = idx;
+        });
+      }
       tocLinks.forEach((link, idx) => {
         link.classList.toggle("active", idx === activeIdx);
       });
     }
     window.addEventListener("scroll", syncToc, { passive: true });
+    window.addEventListener("resize", syncToc, { passive: true });
+    window.addEventListener("hashchange", syncToc, { passive: true });
     syncToc();
   </script>
 </body>

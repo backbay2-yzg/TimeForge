@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QDateTime, Qt
+from PySide6.QtCore import QDateTime, Qt, Signal
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -48,6 +48,8 @@ def _h_divider() -> QFrame:
 class ArchiveLineEdit(QLineEdit):
     """LineEdit accepting drag-and-drop of a .zip or .7z archive file."""
 
+    fileDropped = Signal(str)
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setAcceptDrops(True)
@@ -61,8 +63,10 @@ class ArchiveLineEdit(QLineEdit):
     def dropEvent(self, event: QDropEvent) -> None:
         if event.mimeData().hasUrls():
             for u in event.mimeData().urls():
-                if u.isLocalFile():
-                    self.setText(u.toLocalFile())
+                if u.isLocalFile() and u.toLocalFile():
+                    local_p = u.toLocalFile()
+                    self.setText(local_p)
+                    self.fileDropped.emit(local_p)
                     break
             event.acceptProposedAction()
         else:
@@ -77,6 +81,7 @@ class ArchiveTab(QWidget):
         self._seven_zip_exe: Optional[Path] = detect_7z_executable()
         self._pack_worker: Optional[ArchiveCreateWorker] = None
         self._extract_worker: Optional[ArchiveExtractWorker] = None
+        self._last_auto_ext_dst: str = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -279,6 +284,9 @@ class ArchiveTab(QWidget):
 
         self.edit_ext_src = ArchiveLineEdit()
         self.edit_ext_src.setPlaceholderText("拖入或选择 .zip / .7z 压缩包...")
+        self.edit_ext_src.fileDropped.connect(
+            lambda p: self._update_extract_src(Path(p), force_dst_reset=False)
+        )
         b_ext_src = QPushButton("选择压缩包")
         b_ext_src.clicked.connect(self._pick_extract_src)
 
@@ -487,6 +495,14 @@ class ArchiveTab(QWidget):
         self.lbl_pack_result.setText(f"打包失败：{msg}")
         QMessageBox.critical(self, "打包失败", msg)
 
+    def _update_extract_src(self, arc_path: Path, force_dst_reset: bool = False) -> None:
+        self.edit_ext_src.setText(str(arc_path))
+        suggested_dst = str(arc_path.parent / f"{arc_path.stem}_已还原时间")
+        cur_dst = self.edit_ext_dst.text().strip()
+        if force_dst_reset or not cur_dst or cur_dst == self._last_auto_ext_dst:
+            self.edit_ext_dst.setText(suggested_dst)
+            self._last_auto_ext_dst = suggested_dst
+
     def _on_pack_finished(self, info: dict) -> None:
         self.btn_pack.setEnabled(True)
         self.pack_progress.setVisible(False)
@@ -497,17 +513,14 @@ class ArchiveTab(QWidget):
         self.lbl_pack_result.setText(
             f"已生成：{info['archive_path']}（{info['file_count']} 文件 / {info['dir_count']} 目录，压缩包时间 {arc_ts.format_compact()}）"
         )
-        self.edit_ext_src.setText(str(info["archive_path"]))
+        self._update_extract_src(Path(info["archive_path"]), force_dst_reset=True)
 
     def _pick_extract_src(self) -> None:
         f, _ = QFileDialog.getOpenFileName(
             self, "选择压缩包", "", "支持的压缩包 (*.zip *.7z);;所有文件 (*.*)"
         )
         if f:
-            self.edit_ext_src.setText(f)
-            if not self.edit_ext_dst.text().strip():
-                p = Path(f)
-                self.edit_ext_dst.setText(str(p.parent / f"{p.stem}_已还原时间"))
+            self._update_extract_src(Path(f), force_dst_reset=False)
 
     def _pick_extract_dst(self) -> None:
         d = QFileDialog.getExistingDirectory(
@@ -559,6 +572,7 @@ class ArchiveTab(QWidget):
         self.ext_progress.setVisible(False)
         self.ext_table.setRowCount(len(results))
         matched_cnt = 0
+        dos_only_cnt = 0
         for row, r in enumerate(results):
             ts = r["restored_times"]
             kind = QTableWidgetItem("目录" if r["is_dir"] else "文件")
@@ -566,14 +580,23 @@ class ArchiveTab(QWidget):
             self.ext_table.setItem(row, 0, kind)
             self.ext_table.setItem(row, 1, QTableWidgetItem(r["name"]))
             self.ext_table.setItem(row, 2, QTableWidgetItem(ts.format_pair()))
-            if r["matched"]:
+            has_ext = r.get("has_extended_time", True)
+            if r["matched"] and has_ext:
                 matched_cnt += 1
-            ok = QTableWidgetItem("已还原" if r["matched"] else "仅 DOS 精度")
-            ok.setForeground(QColor("#15803D" if r["matched"] else "#B45309"))
+                ok = QTableWidgetItem("已还原")
+                ok.setForeground(QColor("#15803D"))
+            elif not has_ext:
+                dos_only_cnt += 1
+                ok = QTableWidgetItem("仅 DOS 精度")
+                ok.setForeground(QColor("#B45309"))
+            else:
+                ok = QTableWidgetItem("存在偏差")
+                ok.setForeground(QColor("#B45309"))
             ok.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.ext_table.setItem(row, 3, ok)
 
         self.ext_empty_overlay.set_empty(len(results) == 0)
-        self.lbl_ext_status.setText(
-            f"解压完成：共 {len(results)} 项，{matched_cnt} 项已完整还原创建时间。"
-        )
+        msg = f"解压完成：共 {len(results)} 项，{matched_cnt} 项已完整还原创建时间"
+        if dos_only_cnt > 0:
+            msg += f"，{dos_only_cnt} 项仅含 DOS 精度（无 NTFS 扩展头）"
+        self.lbl_ext_status.setText(msg + "。")

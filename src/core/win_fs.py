@@ -212,13 +212,33 @@ def set_file_times(path: Path, times: TimestampSet) -> None:
                 pass
 
 
+def make_unique_name(name: str, is_dir: bool, used_keys: set[str]) -> str:
+    """Return a case-insensitive unique filename or directory name within used_keys."""
+    cand = name
+    key = os.path.normcase(cand)
+    if key not in used_keys:
+        used_keys.add(key)
+        return cand
+
+    stem, suffix = (name, "") if is_dir else os.path.splitext(name)
+    idx = 2
+    while True:
+        cand = f"{stem} ({idx}){suffix}"
+        key = os.path.normcase(cand)
+        if key not in used_keys:
+            used_keys.add(key)
+            return cand
+        idx += 1
+
+
 def compute_relative_mappings(paths: list[Path], preserve_structure: bool = True) -> list[tuple[Path, Path]]:
     """Compute (source_path, relative_target_path) mappings handling single/multi drives cleanly."""
     resolved = [Path(os.path.abspath(os.fspath(p))) for p in paths]
     if not resolved:
         return []
     if not preserve_structure:
-        return [(p, Path(p.name)) for p in resolved]
+        used: set[str] = set()
+        return [(p, Path(make_unique_name(p.name, p.is_dir(), used))) for p in resolved]
 
     if len(resolved) == 1:
         p = resolved[0]
