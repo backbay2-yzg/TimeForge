@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import random
 import shutil
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
 from dateutil.relativedelta import relativedelta
 
-from src.core.handlers import detect_handler
 from src.core.models import (
     CopyOptions,
     CopyPlanEntry,
@@ -21,21 +22,41 @@ from src.core.models import (
     RuleMode,
     TimeRule,
     TimestampSet,
+    TrackMode,
+    TrackRule,
     ensure_local_dt,
 )
 from src.core.rule_engine import (
     _generate_random_pair,
     apply_single_file_edit_gap,
+    compute_dual_track_batch,
     deduplicate_second,
     derive_realistic_folder_times,
+    get_track_precision_bounds,
     natural_sort_key,
 )
 from src.core.win_fs import (
+    _win_path,
+    atomic_replace,
+    clear_protected_attributes,
     compute_relative_mappings,
+    get_file_attributes,
     get_file_times,
+    is_reparse_or_link,
     make_unique_name,
+    preserve_file_attributes,
     set_file_times,
+    validate_path_within_root,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _detect_handler(path: Path):
+    """Lazily import handler registry to avoid loading format libraries at app startup."""
+    from src.core.handlers import detect_handler
+
+    return detect_handler(path)
 
 
 def _smart_copy_baseline(orig: TimestampSet) -> tuple[datetime, datetime]:
@@ -80,7 +101,8 @@ def _walk_copy_tree(
                 rel_s = dst_d.name
             try:
                 ts = get_file_times(src_d)
-            except OSError:
+            except OSError as exc:
+                logger.warning("Failed to read dir times for %s: %s", src_d, exc)
                 now_dt = ensure_local_dt(datetime.now())
                 ts = TimestampSet(created=now_dt, modified=now_dt, accessed=now_dt)
             dirs[dst_d] = (src_d, rel_s, ts)
@@ -88,6 +110,9 @@ def _walk_copy_tree(
 
     base_mappings = compute_relative_mappings(src_paths, preserve_structure=preserve_structure)
     for src_item, rel_base in base_mappings:
+        if is_reparse_or_link(src_item):
+            logger.warning("Skipping symlink/junction during copy planning: %s", src_item)
+            continue
         if not src_item.exists():
             continue
         if src_item.is_file():
@@ -95,7 +120,9 @@ def _walk_copy_tree(
             if skey in seen_srcs:
                 continue
             seen_srcs.add(skey)
-            dst_file = _dedup_dst_file(dst_root / rel_base)
+            dst_file = validate_path_within_root(_dedup_dst_file(dst_root / rel_base), dst_root)
+            if os.path.normcase(str(src_item)) == os.path.normcase(str(dst_file)):
+                raise ValueError(f"目标路径不能与源文件路径相同: {dst_file}")
             orig_ts = get_file_times(src_item)
             try:
                 rel_disp = dst_file.relative_to(dst_root).as_posix()
@@ -113,7 +140,9 @@ def _walk_copy_tree(
                     cur_src = cur_src.parent
                     cur_dst = cur_dst.parent
         elif src_item.is_dir():
-            dst_base = dst_root / rel_base
+            if dst_root == src_item or dst_root.is_relative_to(src_item):
+                raise ValueError(f"目标目录不能位于源目录内部: {dst_root}")
+            dst_base = validate_path_within_root(dst_root / rel_base, dst_root)
             _ensure_dir_record(src_item, dst_base)
             # Also register ancestor directories if rel_base has multiple segments (e.g., cross-drive)
             cur_dst = dst_base.parent
@@ -126,8 +155,17 @@ def _walk_copy_tree(
                 cur_src = cur_src.parent
                 cur_dst = cur_dst.parent
 
-            for root_str, dirnames, filenames in os.walk(src_item):
+            for root_str, dirnames, filenames in os.walk(src_item, followlinks=False):
                 root_p = Path(root_str)
+                kept_dirs: list[str] = []
+                for dname in dirnames:
+                    sd = root_p / dname
+                    if is_reparse_or_link(sd):
+                        logger.warning("Skipping symlink/junction directory in copy walk: %s", sd)
+                        continue
+                    kept_dirs.append(dname)
+                dirnames[:] = kept_dirs
+
                 rel_sub = root_p.relative_to(src_item)
                 cur_dst_dir = dst_base if str(rel_sub) == "." else dst_base / rel_sub
                 _ensure_dir_record(root_p, cur_dst_dir)
@@ -140,11 +178,16 @@ def _walk_copy_tree(
 
                 for fname in sorted(filenames):
                     sf = root_p / fname
+                    if is_reparse_or_link(sf):
+                        logger.warning("Skipping symlink file in copy walk: %s", sf)
+                        continue
                     skey = os.path.normcase(str(sf))
                     if skey in seen_srcs:
                         continue
                     seen_srcs.add(skey)
-                    df = _dedup_dst_file(cur_dst_dir / fname)
+                    df = validate_path_within_root(_dedup_dst_file(cur_dst_dir / fname), dst_root)
+                    if os.path.normcase(str(sf)) == os.path.normcase(str(df)):
+                        raise ValueError(f"目标路径不能与源文件路径相同: {df}")
                     orig_ts = get_file_times(sf)
                     try:
                         rel_disp = df.relative_to(dst_root).as_posix()
@@ -183,7 +226,7 @@ def build_copy_plan(
 
     file_planned: dict[Path, TimestampSet] = {}
 
-    if options.mode == CopyTimeMode.EXACT:
+    if options.is_pure_exact:
         for _src, dst, _rel, orig_ts in files:
             file_planned[dst] = orig_ts
         entries: list[CopyPlanEntry] = []
@@ -207,6 +250,100 @@ def build_copy_plan(
                     is_dir=True,
                     orig_times=orig_ts,
                     planned_times=orig_ts,
+                )
+            )
+        entries.sort(key=lambda e: (natural_sort_key(Path(e.rel_display)), 0 if e.is_dir else 1))
+        return entries
+
+    if options.is_dual_track:
+        c_rule = options.created_rule or TrackRule(mode=TrackMode.KEEP_ORIGINAL)
+        m_rule = options.modified_rule or TrackRule(mode=TrackMode.FOLLOW_CREATED)
+
+        file_inputs = [(dst, orig_ts, None, None) for _src, dst, _rel, orig_ts in files]
+        file_targets = compute_dual_track_batch(
+            file_inputs,
+            c_rule,
+            m_rule,
+            spread,
+            smart_baseline=options.smart_baseline,
+            enforce_order=options.enforce_order,
+            accessed_policy=options.accessed_policy,
+            rng=rng,
+        )
+        item_times: dict[Path, TimestampSet] = {}
+        for (_src, dst, _rel, _orig_ts), ts in zip(files, file_targets):
+            file_planned[dst] = ts
+            item_times[dst] = ts
+
+        empty_dirs = [
+            (dst_dir, dirs[dst_dir][2])
+            for dst_dir in dirs
+            if not dir_children.get(dst_dir)
+        ]
+        empty_dir_fallback: dict[Path, TimestampSet] = {}
+        if empty_dirs:
+            empty_inputs = [(d_path, d_ts, None, None) for d_path, d_ts in empty_dirs]
+            empty_targets = compute_dual_track_batch(
+                empty_inputs,
+                c_rule,
+                m_rule,
+                spread,
+                smart_baseline=options.smart_baseline,
+                enforce_order=options.enforce_order,
+                accessed_policy=options.accessed_policy,
+                rng=rng,
+            )
+            for (d_path, _d_ts), ts in zip(empty_dirs, empty_targets):
+                empty_dir_fallback[d_path] = ts
+
+        c_min: Optional[datetime] = None
+        c_max: Optional[datetime] = None
+        m_min: Optional[datetime] = None
+        m_max: Optional[datetime] = None
+        if c_rule.mode == TrackMode.PARTIAL_REPLACE:
+            c_min, c_max = get_track_precision_bounds(c_rule)
+        eff_m = (
+            c_rule
+            if m_rule.mode in (TrackMode.FOLLOW_CREATED, TrackMode.RELATIVE_LAG)
+            else m_rule
+        )
+        if eff_m.mode == TrackMode.PARTIAL_REPLACE and m_rule.mode != TrackMode.RELATIVE_LAG:
+            m_min, m_max = get_track_precision_bounds(eff_m)
+
+        dir_planned = derive_realistic_folder_times(
+            dir_children,
+            item_times,
+            empty_dir_fallback,
+            spread,
+            rng=rng,
+            c_min_bound=c_min,
+            c_max_bound=c_max,
+            m_min_bound=m_min,
+            m_max_bound=m_max,
+            enforce_order=options.enforce_order,
+        )
+
+        entries = []
+        for dst, (src, rel, orig_ts) in dirs.items():
+            entries.append(
+                CopyPlanEntry(
+                    src=src,
+                    dst=dst,
+                    rel_display=rel,
+                    is_dir=True,
+                    orig_times=orig_ts,
+                    planned_times=dir_planned.get(dst, orig_ts),
+                )
+            )
+        for src, dst, rel, orig_ts in files:
+            entries.append(
+                CopyPlanEntry(
+                    src=src,
+                    dst=dst,
+                    rel_display=rel,
+                    is_dir=False,
+                    orig_times=orig_ts,
+                    planned_times=file_planned[dst],
                 )
             )
         entries.sort(key=lambda e: (natural_sort_key(Path(e.rel_display)), 0 if e.is_dir else 1))
@@ -351,7 +488,13 @@ def build_copy_plan(
         empty_dir_fallback[dst_dir] = TimestampSet(created=dc, modified=dm, accessed=dm).clamped()
 
     dir_planned = derive_realistic_folder_times(
-        dir_children, item_times, empty_dir_fallback, spread, rng=rng
+        dir_children,
+        item_times,
+        empty_dir_fallback,
+        spread,
+        rng=rng,
+        min_bound=min_bound,
+        max_bound=max_bound,
     )
 
     entries: list[CopyPlanEntry] = []
@@ -415,26 +558,49 @@ def execute_copy_plan(
         done += 1
         if progress_cb:
             progress_cb(done, max(total, 1), f"复制文件: {fe.src.name}")
-        fe.dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(fe.src, fe.dst)
 
-        updated_layers: list[str] = []
-        if options.mode != CopyTimeMode.EXACT and options.sync_internal_metadata:
+        tmp_dst: Optional[Path] = None
+        try:
+            if os.path.normcase(str(fe.src)) == os.path.normcase(str(fe.dst)):
+                raise ValueError(f"源路径与目标路径相同: {fe.dst}")
+            fe.dst.parent.mkdir(parents=True, exist_ok=True)
             try:
-                handler = detect_handler(fe.dst)
-                updated_layers = handler.apply(fe.dst, fe.planned_times, meta_opts)
-            except Exception:
-                updated_layers = []
+                src_attrs = get_file_attributes(fe.src)
+            except OSError as attr_exc:
+                logger.warning("Failed to read source attributes for %s: %s", fe.src, attr_exc)
+                src_attrs = None
 
-        set_file_times(fe.dst, fe.planned_times)
-        updated_layers.append("Win32 NTFS 时间戳")
-        verified = get_file_times(fe.dst)
-        matched = (
-            abs((fe.planned_times.created - verified.created).total_seconds()) < 1.0
-            and abs((fe.planned_times.modified - verified.modified).total_seconds()) < 1.0
-        )
-        results.append(
-            {
+            # Preserve extension on sibling temp file so detect_handler matches format accurately
+            tmp_dst = fe.dst.parent / f".tf_cp_{uuid.uuid4().hex[:8]}_{fe.dst.name}"
+            shutil.copyfile(_win_path(fe.src), _win_path(tmp_dst))
+
+            updated_layers: list[str] = []
+            meta_error: Optional[str] = None
+            if not options.is_pure_exact and options.sync_internal_metadata:
+                try:
+                    handler = _detect_handler(tmp_dst)
+                    updated_layers = handler.apply(tmp_dst, fe.planned_times, meta_opts)
+                except Exception as meta_exc:
+                    logger.warning(
+                        "Internal metadata sync failed during copy for %s: %s",
+                        fe.dst,
+                        meta_exc,
+                    )
+                    meta_error = str(meta_exc)
+                    updated_layers = []
+
+            set_file_times(tmp_dst, fe.planned_times)
+            atomic_replace(tmp_dst, fe.dst)
+            tmp_dst = None
+            set_file_times(fe.dst, fe.planned_times)
+            preserve_file_attributes(src_attrs, fe.dst)
+            updated_layers.append("Win32 NTFS 时间戳")
+            verified = get_file_times(fe.dst)
+            matched = (
+                abs((fe.planned_times.created - verified.created).total_seconds()) < 2.0
+                and abs((fe.planned_times.modified - verified.modified).total_seconds()) < 2.0
+            )
+            entry_res: dict = {
                 "src": fe.src,
                 "dst": fe.dst,
                 "rel_display": fe.rel_display,
@@ -445,7 +611,31 @@ def execute_copy_plan(
                 "updated_layers": updated_layers,
                 "matched": matched,
             }
-        )
+            if meta_error is not None:
+                entry_res["metadata_error"] = meta_error
+            results.append(entry_res)
+        except Exception as exc:
+            logger.error("Failed copying %s -> %s: %s", fe.src, fe.dst, exc)
+            if tmp_dst is not None and tmp_dst.exists():
+                try:
+                    clear_protected_attributes(tmp_dst)
+                    tmp_dst.unlink()
+                except OSError as rm_exc:
+                    logger.warning("Failed to remove temp copy file %s: %s", tmp_dst, rm_exc)
+            results.append(
+                {
+                    "src": fe.src,
+                    "dst": fe.dst,
+                    "rel_display": fe.rel_display,
+                    "is_dir": False,
+                    "orig_times": fe.orig_times,
+                    "planned_times": fe.planned_times,
+                    "dst_times": fe.orig_times,
+                    "updated_layers": [],
+                    "matched": False,
+                    "error": str(exc),
+                }
+            )
 
     # Apply directory timestamps bottom-up (deepest first)
     for de in sorted(dir_entries, key=lambda e: len(e.dst.parts), reverse=True):
@@ -454,26 +644,43 @@ def execute_copy_plan(
         done += 1
         if progress_cb:
             progress_cb(done, max(total, 1), f"设置目录时间: {de.dst.name}")
-        if not de.dst.exists():
-            de.dst.mkdir(parents=True, exist_ok=True)
-        set_file_times(de.dst, de.planned_times)
-        verified = get_file_times(de.dst)
-        matched = (
-            abs((de.planned_times.created - verified.created).total_seconds()) < 1.0
-            and abs((de.planned_times.modified - verified.modified).total_seconds()) < 1.0
-        )
-        results.append(
-            {
-                "src": de.src,
-                "dst": de.dst,
-                "rel_display": de.rel_display,
-                "is_dir": True,
-                "orig_times": de.orig_times,
-                "planned_times": de.planned_times,
-                "dst_times": verified,
-                "updated_layers": ["Win32 NTFS 目录时间"],
-                "matched": matched,
-            }
-        )
+        try:
+            if not de.dst.exists():
+                de.dst.mkdir(parents=True, exist_ok=True)
+            set_file_times(de.dst, de.planned_times)
+            verified = get_file_times(de.dst)
+            matched = (
+                abs((de.planned_times.created - verified.created).total_seconds()) < 2.0
+                and abs((de.planned_times.modified - verified.modified).total_seconds()) < 2.0
+            )
+            results.append(
+                {
+                    "src": de.src,
+                    "dst": de.dst,
+                    "rel_display": de.rel_display,
+                    "is_dir": True,
+                    "orig_times": de.orig_times,
+                    "planned_times": de.planned_times,
+                    "dst_times": verified,
+                    "updated_layers": ["Win32 NTFS 目录时间"],
+                    "matched": matched,
+                }
+            )
+        except Exception as exc:
+            logger.error("Failed setting directory times for %s: %s", de.dst, exc)
+            results.append(
+                {
+                    "src": de.src,
+                    "dst": de.dst,
+                    "rel_display": de.rel_display,
+                    "is_dir": True,
+                    "orig_times": de.orig_times,
+                    "planned_times": de.planned_times,
+                    "dst_times": de.orig_times,
+                    "updated_layers": [],
+                    "matched": False,
+                    "error": str(exc),
+                }
+            )
 
     return results

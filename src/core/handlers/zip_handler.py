@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
-import os
+import logging
+import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from src.core.handlers.base import MetadataHandler
+from src.core.handlers.base import (
+    ZIP_TIME_AND_Z64_EXTRA_IDS,
+    MetadataHandler,
+    make_sibling_tmp_path,
+    safe_atomic_replace,
+    strip_zip_extra_ids,
+)
 from src.core.models import ProcessOptions, TimeRule, TimestampSet, TraceFinding
 from src.core.zip_ntfs import (
     build_ntfs_extra,
     dos_tuple_to_dt,
     dt_to_dos_tuple,
     parse_zip_extra_times,
-    strip_time_extras,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ZipArchiveHandler(MetadataHandler):
@@ -75,28 +83,50 @@ class ZipArchiveHandler(MetadataHandler):
         options: ProcessOptions,
         rule: Optional[TimeRule] = None,
     ) -> list[str]:
-        tmp_path = path.with_name(f".{path.name}.tmp_{os.getpid()}")
+        tmp_path = make_sibling_tmp_path(path)
         ntfs_extra = build_ntfs_extra(target)
         dos_dt = dt_to_dos_tuple(target.modified)
 
         try:
-            with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(
-                tmp_path, "w", allowZip64=True
-            ) as zout:
-                for orig_zi in zin.infolist():
-                    new_zi = zipfile.ZipInfo(orig_zi.filename, date_time=dos_dt)
-                    new_zi.compress_type = orig_zi.compress_type
-                    new_zi.external_attr = orig_zi.external_attr
-                    new_zi.comment = orig_zi.comment
-                    new_zi.extra = strip_time_extras(orig_zi.extra) + ntfs_extra
-                    data = zin.read(orig_zi.filename)
-                    zout.writestr(new_zi, data)
-            os.replace(tmp_path, path)
+            with zipfile.ZipFile(path, "r") as zin:
+                orig_infos = zin.infolist()
+                for zi in orig_infos:
+                    if zi.flag_bits & 0x1:
+                        raise ValueError(
+                            "ZIP 压缩包包含加密条目，无法在无密码情况下重写内部时间"
+                        )
+
+                with zipfile.ZipFile(tmp_path, "w", allowZip64=True) as zout:
+                    zout.comment = zin.comment
+                    for orig_zi in orig_infos:
+                        new_zi = zipfile.ZipInfo(orig_zi.filename, date_time=dos_dt)
+                        new_zi.compress_type = orig_zi.compress_type
+                        new_zi.external_attr = orig_zi.external_attr
+                        new_zi.internal_attr = orig_zi.internal_attr
+                        new_zi.create_system = orig_zi.create_system
+                        new_zi.create_version = orig_zi.create_version
+                        new_zi.extract_version = orig_zi.extract_version
+                        new_zi.comment = orig_zi.comment
+                        new_zi.extra = (
+                            strip_zip_extra_ids(orig_zi.extra, ZIP_TIME_AND_Z64_EXTRA_IDS)
+                            + ntfs_extra
+                        )
+                        if orig_zi.is_dir():
+                            zout.writestr(new_zi, b"")
+                        else:
+                            with zin.open(orig_zi, "r") as src_f, zout.open(
+                                new_zi,
+                                "w",
+                                force_zip64=orig_zi.file_size >= zipfile.ZIP64_LIMIT,
+                            ) as dst_f:
+                                shutil.copyfileobj(src_f, dst_f, length=1024 * 1024)
+
+            safe_atomic_replace(tmp_path, path)
         finally:
             if tmp_path.exists():
                 try:
                     tmp_path.unlink()
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("Failed to clean temp ZIP %s: %s", tmp_path, exc)
 
         return ["ZIP 内部条目时间 (DOS + NTFS 0x000a + 0x5455)"]

@@ -1,0 +1,37 @@
+# UTF-8
+#
+# PyInstaller Windows PE Version Resource for TimeForge
+# See: https://pyinstaller.org/en/stable/usage.html#capturing-windows-version-data
+
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
+    mask=0x3F,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          "040904B0",
+          [
+            StringStruct("CompanyName", "TimeForge Contributors"),
+            StringStruct("FileDescription", "TimeForge 文件时间戳与元数据工具"),
+            StringStruct("FileVersion", "1.0.0.0"),
+            StringStruct("InternalName", "TimeForge"),
+            StringStruct("LegalCopyright", "Copyright (c) 2026 TimeForge Contributors"),
+            StringStruct("OriginalFilename", "TimeForge.exe"),
+            StringStruct("ProductName", "TimeForge"),
+            StringStruct("ProductVersion", "1.0.0"),
+          ],
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct("Translation", [0x0804, 1200, 0x0409, 1200])]),
+  ],
+)

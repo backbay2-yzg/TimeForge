@@ -26,6 +26,7 @@ desktop.ini
 # Runtime / test outputs
 *.log
 *.tmp
+test_report/
 输出_已修改时间/
 复制_保时间输出/
 TimeForgeDemo/

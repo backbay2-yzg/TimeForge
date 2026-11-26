@@ -1,0 +1,76 @@
+TimeForge — Third-Party Software Licenses & Notices
+===================================================
+
+TimeForge itself is licensed under the GNU General Public License v3.0 or
+later (GPL-3.0-or-later); see the bundled `LICENSE` file for the full text.
+This license satisfies all copyleft and permissive obligations of every
+third-party component listed below (including `mutagen` under GPL-2.0-or-later
+and `PySide6` under LGPL-3.0-only / GPL-3.0-only).
+
+TimeForge bundles or depends on the following open-source software packages.
+All trademarks and copyrights belong to their respective owners.
+
+------------------------------------------------------------------------
+1. PySide6 / shiboken6 (v6.12.0) — Qt for Python
+------------------------------------------------------------------------
+License: GNU Lesser General Public License v3.0 (LGPL-3.0-only)
+Project: https://wiki.qt.io/Qt_for_Python
+Notice:
+  TimeForge dynamically links against PySide6 / Qt6 shared libraries in its
+  default `--onedir` distribution layout, allowing end users to replace or
+  relink the LGPLv3 Qt/PySide6 shared libraries in accordance with Section 4(d)
+  of the LGPL v3.0. Full LGPL-3.0 text: https://www.gnu.org/licenses/lgpl-3.0.txt
+
+------------------------------------------------------------------------
+2. pikepdf (v10.18.2) & libqpdf
+------------------------------------------------------------------------
+License: Mozilla Public License 2.0 (MPL-2.0); bundled QPDF is Apache-2.0
+Project: https://github.com/pikepdf/pikepdf
+Notice:  Full MPL-2.0 text: https://www.mozilla.org/en-US/MPL/2.0/
+
+------------------------------------------------------------------------
+3. Pillow (v13.0.0)
+------------------------------------------------------------------------
+License: Historical Permission Notice and Disclaimer (HPND / MIT-CMU)
+Project: https://python-pillow.org/
+
+------------------------------------------------------------------------
+4. piexif (v1.1.3)
+------------------------------------------------------------------------
+License: MIT License
+Project: https://github.com/hMatoba/Piexif
+
+------------------------------------------------------------------------
+5. lxml (v6.1.3)
+------------------------------------------------------------------------
+License: BSD-3-Clause License
+Project: https://lxml.de/
+
+------------------------------------------------------------------------
+6. olefile (v0.47)
+------------------------------------------------------------------------
+License: BSD-2-Clause License
+Project: https://github.com/decalage2/olefile
+
+------------------------------------------------------------------------
+7. python-dateutil (v4.0.0)
+------------------------------------------------------------------------
+License: Dual-licensed under Apache-2.0 and BSD-3-Clause
+Project: https://github.com/dateutil/dateutil
+
+------------------------------------------------------------------------
+8. mutagen (v1.48.1)  [COPYLEFT NOTICE]
+------------------------------------------------------------------------
+License: GNU General Public License v2.0 or later (GPL-2.0-or-later)
+Project: https://github.com/quodlibet/mutagen
+IMPORTANT COMPLIANCE NOTICE:
+  `mutagen` is licensed under GPL-2.0-or-later (copyleft). Any binary
+  distribution of TimeForge that bundles `mutagen` must comply with the terms
+  of GPL-2.0-or-later, including providing access to the corresponding source
+  code and license text (https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt).
+
+------------------------------------------------------------------------
+9. Python Runtime (CPython 3.12)
+------------------------------------------------------------------------
+License: Python Software Foundation License v2.0 (PSF-2.0)
+Project: https://www.python.org/

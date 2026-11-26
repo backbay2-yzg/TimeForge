@@ -3,28 +3,24 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QDateTime, QTime, Qt, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDateTimeEdit,
     QFileDialog,
-    QFormLayout,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -32,41 +28,37 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from src.core.copy_engine import build_copy_plan
 from src.core.models import (
+    AccessedPolicy,
     CopyOptions,
     CopyPlanEntry,
-    CopyTimeMode,
     SpreadConfig,
     SpreadMode,
-    ensure_local_dt,
+    TrackMode,
 )
 from src.core.win_fs import get_file_times
 from src.ui.widgets.common import (
-    AutoHeightStackedWidget,
     CollapsibleSection,
     EmptyStateOverlay,
+    h_divider,
+    is_test_or_offscreen_env,
 )
-from src.ui.workers import CopyPlanWorker
+from src.ui.widgets.dual_rule_editor import DualTrackRuleEditor
+from src.ui.workers import CopyPlanWorker, stop_worker
 
-
-def _h_divider() -> QFrame:
-    line = QFrame()
-    line.setObjectName("HDivider")
-    line.setFrameShape(QFrame.Shape.NoFrame)
-    line.setFixedHeight(1)
-    return line
+_h_divider = h_divider
 
 
 class PathDropList(QListWidget):
     """Drag-and-drop list widget accepting files and directories."""
 
     pathsAdded = Signal(list)
+    pathsChanged = Signal()
 
     def __init__(
         self,
@@ -78,9 +70,12 @@ class PathDropList(QListWidget):
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setAlternatingRowColors(True)
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.setToolTip(placeholder)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._on_context_menu)
         self._paths: list[Path] = []
         self._seen: set[str] = set()
         self._empty_overlay: Optional[EmptyStateOverlay] = None
@@ -138,6 +133,41 @@ class PathDropList(QListWidget):
     def get_paths(self) -> list[Path]:
         return list(self._paths)
 
+    def remove_selected(self) -> int:
+        rows = sorted({idx.row() for idx in self.selectedIndexes()}, reverse=True)
+        if not rows:
+            return 0
+        for row in rows:
+            if 0 <= row < len(self._paths):
+                removed = self._paths.pop(row)
+                self._seen.discard(os.path.normcase(str(removed)))
+                self.takeItem(row)
+        if self._empty_overlay is not None:
+            self._empty_overlay.set_empty(len(self._paths) == 0)
+        self.pathsChanged.emit()
+        return len(rows)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self.remove_selected() > 0:
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def _on_context_menu(self, pos) -> None:
+        item = self.itemAt(pos)
+        if item is None:
+            return
+        if not item.isSelected():
+            self.clearSelection()
+            item.setSelected(True)
+        sel_cnt = len({idx.row() for idx in self.selectedIndexes()})
+        menu = QMenu(self)
+        act_remove = menu.addAction(f"移除选中的 {sel_cnt} 项" if sel_cnt > 1 else "移除此项")
+        chosen = menu.exec(self.viewport().mapToGlobal(pos))
+        if chosen == act_remove:
+            self.remove_selected()
+
     def clear_paths(self) -> None:
         self._paths.clear()
         self._seen.clear()
@@ -159,7 +189,8 @@ class CopyPreviewTable(QTableWidget):
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(44)
+        row_h = max(44, self.fontMetrics().lineSpacing() * 2 + 12)
+        self.verticalHeader().setDefaultSectionSize(row_h)
         self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setAlternatingRowColors(True)
@@ -167,11 +198,15 @@ class CopyPreviewTable(QTableWidget):
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
 
         hdr = self.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(0, 56)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(2, 176)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(3, 176)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(4, 82)
 
         self.empty_overlay = EmptyStateOverlay(
             self.viewport(),
@@ -216,9 +251,16 @@ class CopyTab(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._is_closing = False
+        self._is_busy = False
         self._worker: Optional[CopyPlanWorker] = None
         self._current_plan: list[CopyPlanEntry] = []
         self._last_dst_root: Optional[Path] = None
+
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(200)
+        self._preview_timer.timeout.connect(self.rebuild_preview)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -238,18 +280,18 @@ class CopyTab(QWidget):
         sh_lay.setContentsMargins(14, 0, 14, 0)
         sh_lay.setSpacing(8)
 
-        b_add_f = QPushButton("添加文件")
-        b_add_f.clicked.connect(self._pick_files)
-        b_add_d = QPushButton("添加文件夹")
-        b_add_d.clicked.connect(self._pick_dir)
+        self.btn_add_files = QPushButton("添加文件")
+        self.btn_add_files.clicked.connect(self._pick_files)
+        self.btn_add_dir = QPushButton("添加文件夹")
+        self.btn_add_dir.clicked.connect(self._pick_dir)
         self.btn_clear = QPushButton("清空")
         self.btn_clear.setEnabled(False)
         self.btn_clear.clicked.connect(self._clear_all)
         self.lbl_plan_stats = QLabel("未选择文件")
         self.lbl_plan_stats.setObjectName("BadgeInfo")
 
-        sh_lay.addWidget(b_add_f)
-        sh_lay.addWidget(b_add_d)
+        sh_lay.addWidget(self.btn_add_files)
+        sh_lay.addWidget(self.btn_add_dir)
         sh_lay.addWidget(self.btn_clear)
         sh_lay.addStretch(1)
         sh_lay.addWidget(self.lbl_plan_stats, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -262,10 +304,11 @@ class CopyTab(QWidget):
         ss_lay.setSpacing(4)
         lbl_src = QLabel("已选源路径")
         lbl_src.setObjectName("SubSectionTitle")
-        self.src_list = PathDropList("将待复制的文件或文件夹拖入此处")
+        self.src_list = PathDropList("将待复制的文件或文件夹拖入此处（选中后按 Delete 或右键可单项移除）")
         self.src_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.src_list.setMaximumHeight(54)
+        self.src_list.setMaximumHeight(84)
         self.src_list.pathsAdded.connect(self._on_paths_added)
+        self.src_list.pathsChanged.connect(self.rebuild_preview)
         ss_lay.addWidget(lbl_src)
         ss_lay.addWidget(self.src_list)
         self.source_strip.setVisible(False)
@@ -291,10 +334,10 @@ class CopyTab(QWidget):
 
         root.addWidget(left_pane, 1)
 
-        # ---- Right Pane: Mode + Target + Collapsible Advanced + Pinned Footer ----
+        # ---- Right Pane: Dual-Track Rule + Target + Collapsible Advanced + Pinned Footer ----
         right_pane = QFrame()
         right_pane.setObjectName("RightPane")
-        right_pane.setFixedWidth(348)
+        right_pane.setFixedWidth(368)
         rp_lay = QVBoxLayout(right_pane)
         rp_lay.setContentsMargins(0, 0, 0, 0)
         rp_lay.setSpacing(0)
@@ -310,198 +353,33 @@ class CopyTab(QWidget):
         cfg_lay.setContentsMargins(14, 12, 14, 12)
         cfg_lay.setSpacing(12)
 
-        # Section 1: Time Mode
+        # Section 1: Dual-Track Time Rule
         mode_hdr = QHBoxLayout()
         mode_hdr.setContentsMargins(0, 0, 0, 0)
-        lbl_mode = QLabel("时间模式")
+        mode_hdr.setSpacing(4)
+        lbl_mode = QLabel("时间规则")
         lbl_mode.setObjectName("SectionTitle")
         self.btn_reroll = QPushButton("重新随机")
         self.btn_reroll.setObjectName("GhostBtn")
         self.btn_reroll.setToolTip("重新生成一组随机抖动或区间随机时间")
         self.btn_reroll.clicked.connect(self.rebuild_preview)
+        self.btn_reset_rules = QPushButton("重置")
+        self.btn_reset_rules.setObjectName("GhostMutedBtn")
+        self.btn_reset_rules.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_rules.setToolTip("将创建时间与修改时间规则恢复为默认原样复制")
+        self.btn_reset_rules.clicked.connect(self.reset_rules)
         mode_hdr.addWidget(lbl_mode)
         mode_hdr.addStretch(1)
         mode_hdr.addWidget(self.btn_reroll)
+        mode_hdr.addWidget(self.btn_reset_rules)
         cfg_lay.addLayout(mode_hdr)
 
-        seg_track = QFrame()
-        seg_track.setObjectName("SegTrack")
-        mode_row = QHBoxLayout(seg_track)
-        mode_row.setContentsMargins(3, 3, 3, 3)
-        mode_row.setSpacing(2)
-        self.mode_group = QButtonGroup(self)
-        for idx, label in (
-            (0, "原样保留"),
-            (1, "偏移微调"),
-            (2, "顺序递增"),
-            (3, "区间随机"),
-        ):
-            btn = QPushButton(label)
-            btn.setObjectName("SegBtn")
-            btn.setCheckable(True)
-            if idx == 0:
-                btn.setChecked(True)
-            self.mode_group.addButton(btn, idx)
-            mode_row.addWidget(btn, 1)
-        cfg_lay.addWidget(seg_track)
-
-        self.mode_stack = AutoHeightStackedWidget()
-
-        # Page 0: Exact 1:1
-        p_exact = QWidget()
-        pe_lay = QHBoxLayout(p_exact)
-        pe_lay.setContentsMargins(0, 2, 0, 2)
-        lbl_ex = QLabel("纯字节复制并精确还原原文件与文件夹的创建、修改和访问时间。")
-        lbl_ex.setObjectName("MutedLabel")
-        lbl_ex.setWordWrap(True)
-        pe_lay.addWidget(lbl_ex)
-        self.mode_stack.addWidget(p_exact)
-
-        # Page 1: Offset + Jitter
-        p_jit = QWidget()
-        pj_lay = QGridLayout(p_jit)
-        pj_lay.setContentsMargins(0, 2, 0, 2)
-        pj_lay.setHorizontalSpacing(8)
-        pj_lay.setVerticalSpacing(7)
-
-        self.spin_off_y = QSpinBox()
-        self.spin_off_y.setRange(-50, 50)
-        self.spin_off_d = QSpinBox()
-        self.spin_off_d.setRange(-3650, 3650)
-        self.spin_off_h = QSpinBox()
-        self.spin_off_h.setRange(-8760, 8760)
-        self.spin_off_m = QSpinBox()
-        self.spin_off_m.setRange(-1440, 1440)
-
-        pj_lay.addWidget(QLabel("偏移年"), 0, 0)
-        pj_lay.addWidget(self.spin_off_y, 0, 1)
-        pj_lay.addWidget(QLabel("天"), 0, 2)
-        pj_lay.addWidget(self.spin_off_d, 0, 3)
-        pj_lay.addWidget(QLabel("时"), 1, 0)
-        pj_lay.addWidget(self.spin_off_h, 1, 1)
-        pj_lay.addWidget(QLabel("分"), 1, 2)
-        pj_lay.addWidget(self.spin_off_m, 1, 3)
-        pj_lay.setColumnStretch(1, 1)
-        pj_lay.setColumnStretch(3, 1)
-
-        jit_row = QHBoxLayout()
-        jit_row.setContentsMargins(0, 0, 0, 0)
-        jit_row.setSpacing(6)
-        self.spin_jit_val = QSpinBox()
-        self.spin_jit_val.setRange(0, 10000)
-        self.spin_jit_val.setValue(5)
-        self.spin_jit_val.setMinimumWidth(60)
-        self.combo_jit_unit = QComboBox()
-        self.combo_jit_unit.addItem("秒", 1)
-        self.combo_jit_unit.addItem("分钟", 60)
-        self.combo_jit_unit.addItem("小时", 3600)
-        self.combo_jit_unit.addItem("天", 86400)
-        self.combo_jit_unit.setCurrentIndex(1)
-        jit_row.addWidget(QLabel("随机微调 ±"))
-        jit_row.addWidget(self.spin_jit_val, 1)
-        jit_row.addWidget(self.combo_jit_unit)
-        pj_lay.addLayout(jit_row, 2, 0, 1, 4)
-        self.mode_stack.addWidget(p_jit)
-
-        # Page 2: Sequential Step
-        p_seq = QWidget()
-        ps_lay = QFormLayout(p_seq)
-        ps_lay.setContentsMargins(0, 2, 0, 2)
-        ps_lay.setVerticalSpacing(7)
-        ps_lay.setHorizontalSpacing(10)
-
-        self.combo_seq_sort = QComboBox()
-        self.combo_seq_sort.addItem("按文件名自然排序", "name")
-        self.combo_seq_sort.addItem("按原修改时间排序", "orig_time")
-
-        self.chk_seq_custom_start = QCheckBox("指定起始")
-        self.dt_seq_start = QDateTimeEdit(QDateTime(2024, 5, 20, 9, 0, 0))
-        self.dt_seq_start.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
-        self.dt_seq_start.setCalendarPopup(True)
-        self.dt_seq_start.setMinimumWidth(140)
-        self.dt_seq_start.setEnabled(False)
-        self.chk_seq_custom_start.toggled.connect(self.dt_seq_start.setEnabled)
-
-        step_row = QHBoxLayout()
-        step_row.setContentsMargins(0, 0, 0, 0)
-        step_row.setSpacing(4)
-        self.spin_seq_min = QSpinBox()
-        self.spin_seq_min.setRange(1, 10000)
-        self.spin_seq_min.setValue(1)
-        self.spin_seq_min.setMinimumWidth(52)
-        self.spin_seq_max = QSpinBox()
-        self.spin_seq_max.setRange(1, 10000)
-        self.spin_seq_max.setValue(15)
-        self.spin_seq_max.setMinimumWidth(52)
-        self.combo_seq_unit = QComboBox()
-        self.combo_seq_unit.addItem("秒", 1)
-        self.combo_seq_unit.addItem("分钟", 60)
-        self.combo_seq_unit.addItem("小时", 3600)
-        self.combo_seq_unit.setCurrentIndex(1)
-        step_row.addWidget(self.spin_seq_min, 1)
-        step_row.addWidget(QLabel("~"))
-        step_row.addWidget(self.spin_seq_max, 1)
-        step_row.addWidget(self.combo_seq_unit)
-
-        ps_lay.addRow("排序依据", self.combo_seq_sort)
-        ps_lay.addRow(self.chk_seq_custom_start, self.dt_seq_start)
-        ps_lay.addRow("递增步进", step_row)
-        self.mode_stack.addWidget(p_seq)
-
-        # Page 3: Random Range
-        p_rnd = QWidget()
-        pr_lay = QFormLayout(p_rnd)
-        pr_lay.setContentsMargins(0, 2, 0, 2)
-        pr_lay.setVerticalSpacing(7)
-        pr_lay.setHorizontalSpacing(10)
-
-        self.dt_rand_start = QDateTimeEdit(QDateTime(2024, 1, 2, 9, 0, 0))
-        self.dt_rand_start.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
-        self.dt_rand_start.setCalendarPopup(True)
-        self.dt_rand_start.setMinimumWidth(140)
-        self.dt_rand_end = QDateTimeEdit(QDateTime(2024, 12, 31, 18, 0, 0))
-        self.dt_rand_end.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
-        self.dt_rand_end.setCalendarPopup(True)
-        self.dt_rand_end.setMinimumWidth(140)
-
-        rnd_chk_w = QWidget()
-        rnd_chk_row = QHBoxLayout(rnd_chk_w)
-        rnd_chk_row.setContentsMargins(0, 0, 0, 0)
-        rnd_chk_row.setSpacing(12)
-        self.chk_rand_weekdays = QCheckBox("仅限工作日")
-        self.chk_rand_weekdays.setChecked(True)
-        self.chk_rand_work_hours = QCheckBox("限工作时段")
-        self.chk_rand_work_hours.setChecked(True)
-        rnd_chk_row.addWidget(self.chk_rand_weekdays)
-        rnd_chk_row.addWidget(self.chk_rand_work_hours)
-        rnd_chk_row.addStretch(1)
-
-        wh_row = QHBoxLayout()
-        wh_row.setContentsMargins(0, 0, 0, 0)
-        wh_row.setSpacing(6)
-        self.t_rand_ws = QTimeEdit(QTime(9, 0, 0))
-        self.t_rand_ws.setDisplayFormat("HH:mm")
-        self.t_rand_ws.setMinimumWidth(68)
-        self.t_rand_we = QTimeEdit(QTime(18, 0, 0))
-        self.t_rand_we.setDisplayFormat("HH:mm")
-        self.t_rand_we.setMinimumWidth(68)
-        self.chk_rand_work_hours.toggled.connect(self.t_rand_ws.setEnabled)
-        self.chk_rand_work_hours.toggled.connect(self.t_rand_we.setEnabled)
-        wh_row.addWidget(self.t_rand_ws, 1)
-        wh_row.addWidget(QLabel("至"))
-        wh_row.addWidget(self.t_rand_we, 1)
-
-        self.chk_rand_sort_asc = QCheckBox("按文件名递增分配")
-        self.chk_rand_sort_asc.setChecked(True)
-
-        pr_lay.addRow("起始时间", self.dt_rand_start)
-        pr_lay.addRow("结束时间", self.dt_rand_end)
-        pr_lay.addRow(rnd_chk_w)
-        pr_lay.addRow("工作时段", wh_row)
-        pr_lay.addRow(self.chk_rand_sort_asc)
-        self.mode_stack.addWidget(p_rnd)
-
-        cfg_lay.addWidget(self.mode_stack)
+        self.dual_editor = DualTrackRuleEditor(
+            default_created_mode=TrackMode.KEEP_ORIGINAL,
+            default_modified_mode=TrackMode.FOLLOW_CREATED,
+            default_rand_sort_asc=True,
+        )
+        cfg_lay.addWidget(self.dual_editor)
         cfg_lay.addWidget(_h_divider())
 
         # Section 2: Target Directory
@@ -513,10 +391,10 @@ class CopyTab(QWidget):
         dst_row.setSpacing(6)
         self.edit_dst = QLineEdit()
         self.edit_dst.setPlaceholderText("请选择复制目标文件夹...")
-        b_dst = QPushButton("浏览")
-        b_dst.clicked.connect(self._pick_dst)
+        self.btn_browse_dst = QPushButton("浏览")
+        self.btn_browse_dst.clicked.connect(self._pick_dst)
         dst_row.addWidget(self.edit_dst, 1)
-        dst_row.addWidget(b_dst)
+        dst_row.addWidget(self.btn_browse_dst)
         cfg_lay.addLayout(dst_row)
 
         self.chk_preserve = QCheckBox("保留目录结构")
@@ -528,7 +406,7 @@ class CopyTab(QWidget):
         adv_lay = self.advanced_section.content_layout()
 
         self.chk_sync_meta = QCheckBox("同步更新副本内部元数据")
-        self.chk_sync_meta.setToolTip("偏移或随机模式下，同步修改副本内的 Office/PDF/图片/音视频时间戳")
+        self.chk_sync_meta.setToolTip("非纯原样模式下，同步修改副本内的 Office/PDF/图片/音视频时间戳")
         self.chk_sync_meta.setChecked(True)
 
         self.chk_realistic_folder = QCheckBox("文件夹自然错开")
@@ -538,7 +416,7 @@ class CopyTab(QWidget):
         self.chk_dedup_sec = QCheckBox("自动去重防撞秒")
         self.chk_dedup_sec.setChecked(True)
 
-        self.chk_auto_edit_gap = QCheckBox("创=改时自动生成耗时")
+        self.chk_auto_edit_gap = QCheckBox("跟随时创=改自动生成耗时")
         self.chk_auto_edit_gap.setChecked(False)
 
         gap_row = QHBoxLayout()
@@ -558,11 +436,31 @@ class CopyTab(QWidget):
         gap_row.addWidget(self.spin_gap_max, 1)
         gap_row.addWidget(QLabel("分"))
 
+        self.chk_smart_baseline = QCheckBox("智能对齐时间基准")
+        self.chk_smart_baseline.setChecked(True)
+        self.chk_smart_baseline.setToolTip(
+            "当源文件存在创建时间晚于修改时间时，自动以修改时间为基准进行偏移/替换"
+        )
+        self.chk_enforce_order = QCheckBox("智能顺位约束 (创建 ≤ 修改 ≤ 访问)")
+        self.chk_enforce_order.setChecked(True)
+
+        acc_row = QHBoxLayout()
+        acc_row.setSpacing(8)
+        acc_row.addWidget(QLabel("访问时间"))
+        self.combo_accessed_policy = QComboBox()
+        self.combo_accessed_policy.addItem("跟随修改时间", AccessedPolicy.FOLLOW_MODIFIED.value)
+        self.combo_accessed_policy.addItem("保持原样", AccessedPolicy.KEEP_ORIGINAL.value)
+        acc_row.addWidget(self.combo_accessed_policy, 1)
+
         adv_lay.addWidget(self.chk_sync_meta)
         adv_lay.addWidget(self.chk_realistic_folder)
         adv_lay.addWidget(self.chk_dedup_sec)
         adv_lay.addWidget(self.chk_auto_edit_gap)
         adv_lay.addLayout(gap_row)
+        adv_lay.addWidget(_h_divider())
+        adv_lay.addWidget(self.chk_smart_baseline)
+        adv_lay.addWidget(self.chk_enforce_order)
+        adv_lay.addLayout(acc_row)
 
         cfg_lay.addWidget(self.advanced_section)
         cfg_lay.addStretch(1)
@@ -576,87 +474,115 @@ class CopyTab(QWidget):
         af_lay.setContentsMargins(14, 10, 14, 12)
         af_lay.setSpacing(8)
 
-        self.btn_pack = QPushButton("将结果打包为保时间 ZIP")
+        post_row = QHBoxLayout()
+        post_row.setSpacing(6)
+        self.btn_open_dst = QPushButton("打开输出目录")
+        self.btn_open_dst.setEnabled(False)
+        self.btn_open_dst.setVisible(False)
+        self.btn_open_dst.clicked.connect(self._open_dst_dir)
+        self.btn_pack = QPushButton("打包为保时间 ZIP")
         self.btn_pack.setEnabled(False)
         self.btn_pack.setVisible(False)
         self.btn_pack.clicked.connect(self._emit_pack)
-        af_lay.addWidget(self.btn_pack)
+        post_row.addWidget(self.btn_open_dst, 1)
+        post_row.addWidget(self.btn_pack, 1)
+        af_lay.addLayout(post_row)
 
+        run_row = QHBoxLayout()
+        run_row.setSpacing(6)
         self.btn_run = QPushButton("开始复制")
         self.btn_run.setObjectName("PrimaryBtn")
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self._start_copy)
-        af_lay.addWidget(self.btn_run)
+        self.btn_cancel = QPushButton("取消")
+        self.btn_cancel.setObjectName("DangerBtn")
+        self.btn_cancel.setMinimumHeight(36)
+        self.btn_cancel.setVisible(False)
+        self.btn_cancel.clicked.connect(self._cancel_copy)
+        run_row.addWidget(self.btn_run, 1)
+        run_row.addWidget(self.btn_cancel)
+        af_lay.addLayout(run_row)
 
         rp_lay.addWidget(action_footer)
         root.addWidget(right_pane)
 
-        # Wire live preview updates
-        self.mode_group.idClicked.connect(self._on_mode_changed)
-        for sp in (
-            self.spin_off_y,
-            self.spin_off_d,
-            self.spin_off_h,
-            self.spin_off_m,
-            self.spin_jit_val,
-            self.spin_seq_min,
-            self.spin_seq_max,
-            self.spin_gap_min,
-            self.spin_gap_max,
-        ):
-            sp.valueChanged.connect(lambda *_: self.rebuild_preview())
-        for cb in (self.combo_jit_unit, self.combo_seq_sort, self.combo_seq_unit):
-            cb.currentIndexChanged.connect(lambda *_: self.rebuild_preview())
-        for dtw in (
-            self.dt_seq_start,
-            self.dt_rand_start,
-            self.dt_rand_end,
-            self.t_rand_ws,
-            self.t_rand_we,
-        ):
-            dtw.dateTimeChanged.connect(lambda *_: self.rebuild_preview())
+        # Wire live preview updates (debounced in interactive GUI mode)
+        self.dual_editor.ruleChanged.connect(self._schedule_preview)
+        for sp in (self.spin_gap_min, self.spin_gap_max):
+            sp.valueChanged.connect(lambda *_: self._schedule_preview())
+        self.combo_accessed_policy.currentIndexChanged.connect(
+            lambda *_: self._schedule_preview()
+        )
         for chk in (
-            self.chk_seq_custom_start,
-            self.chk_rand_weekdays,
-            self.chk_rand_work_hours,
-            self.chk_rand_sort_asc,
             self.chk_sync_meta,
             self.chk_realistic_folder,
             self.chk_dedup_sec,
             self.chk_auto_edit_gap,
+            self.chk_smart_baseline,
+            self.chk_enforce_order,
             self.chk_preserve,
         ):
-            chk.toggled.connect(lambda *_: self.rebuild_preview())
-        self.edit_dst.textChanged.connect(lambda *_: self.rebuild_preview())
+            chk.toggled.connect(lambda *_: self._schedule_preview())
+        self.edit_dst.textChanged.connect(lambda *_: self._schedule_preview())
 
         self._sync_common_controls()
+
+    def _schedule_preview(self) -> None:
+        if self.is_busy():
+            return
+        if is_test_or_offscreen_env():
+            self.rebuild_preview()
+        else:
+            self._sync_common_controls()
+            self._preview_timer.start()
+
+    def _get_last_dir(self) -> str:
+        if is_test_or_offscreen_env():
+            return ""
+        return str(QSettings("TimeForge", "TimeForge").value("paths/last_copy_dir", ""))
+
+    def _save_last_dir(self, path: Path) -> None:
+        if is_test_or_offscreen_env():
+            return
+        d = path if path.is_dir() else path.parent
+        QSettings("TimeForge", "TimeForge").setValue("paths/last_copy_dir", str(d))
 
     def _on_table_dropped(self, paths: list[Path]) -> None:
         self.src_list.add_paths(paths)
         self._on_paths_added(paths)
 
-    def _on_mode_changed(self, idx: int) -> None:
-        self.mode_stack.setCurrentIndex(idx)
-        self._sync_common_controls()
-        self.rebuild_preview()
-
     def _sync_common_controls(self) -> None:
-        is_exact = self.mode_group.checkedId() == 0
+        c_rule, m_rule = self.dual_editor.build_rules()
+        is_exact = (
+            c_rule.mode == TrackMode.KEEP_ORIGINAL
+            and m_rule.mode in (TrackMode.KEEP_ORIGINAL, TrackMode.FOLLOW_CREATED)
+        )
+        follow_active = (
+            m_rule.mode == TrackMode.FOLLOW_CREATED
+            and c_rule.mode != TrackMode.KEEP_ORIGINAL
+        )
         for w in (
             self.chk_sync_meta,
             self.chk_realistic_folder,
             self.chk_dedup_sec,
-            self.chk_auto_edit_gap,
-            self.spin_gap_min,
-            self.spin_gap_max,
-            self.btn_reroll,
+            self.chk_smart_baseline,
+            self.chk_enforce_order,
+            self.combo_accessed_policy,
         ):
             w.setEnabled(not is_exact)
-        self.btn_reroll.setVisible(not is_exact)
-        if not is_exact:
-            gap_on = self.chk_auto_edit_gap.isChecked()
-            self.spin_gap_min.setEnabled(gap_on)
-            self.spin_gap_max.setEnabled(gap_on)
+
+        self.chk_auto_edit_gap.setEnabled((not is_exact) and follow_active)
+        gap_on = (not is_exact) and follow_active and self.chk_auto_edit_gap.isChecked()
+        self.spin_gap_min.setEnabled(gap_on)
+        self.spin_gap_max.setEnabled(gap_on)
+
+        has_rand = (
+            c_rule.has_randomness()
+            or m_rule.has_randomness()
+            or (follow_active and self.chk_auto_edit_gap.isChecked())
+        )
+        self.btn_reroll.setEnabled((not is_exact) and has_rand)
+        self.btn_reroll.setVisible((not is_exact) and has_rand)
 
         if is_exact:
             self.advanced_section.set_summary("原样模式无需设置")
@@ -666,6 +592,8 @@ class CopyTab(QWidget):
                 parts.append("同步元数据")
             if self.chk_dedup_sec.isChecked():
                 parts.append("防撞秒")
+            if self.combo_accessed_policy.currentData() == AccessedPolicy.KEEP_ORIGINAL.value:
+                parts.append("访问原样")
             self.advanced_section.set_summary(" · ".join(parts) if parts else "默认")
 
     def _on_paths_added(self, paths: list[Path]) -> None:
@@ -678,25 +606,30 @@ class CopyTab(QWidget):
         self.rebuild_preview()
 
     def _pick_files(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(self, "选择要复制的文件")
+        files, _ = QFileDialog.getOpenFileNames(self, "选择要复制的文件", self._get_last_dir())
         if files:
             ps = [Path(f) for f in files]
+            self._save_last_dir(ps[0])
             self.src_list.add_paths(ps)
             self._on_paths_added(ps)
 
     def _pick_dir(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "选择要复制的文件夹")
+        d = QFileDialog.getExistingDirectory(self, "选择要复制的文件夹", self._get_last_dir())
         if d:
             ps = [Path(d)]
+            self._save_last_dir(ps[0])
             self.src_list.add_paths(ps)
             self._on_paths_added(ps)
 
     def _pick_dst(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "选择目标文件夹", self.edit_dst.text())
+        start_dir = self.edit_dst.text().strip() or self._get_last_dir()
+        d = QFileDialog.getExistingDirectory(self, "选择目标文件夹", start_dir)
         if d:
+            self._save_last_dir(Path(d))
             self.edit_dst.setText(d)
 
     def _clear_all(self) -> None:
+        self._preview_timer.stop()
         self.src_list.clear_paths()
         self.source_strip.setVisible(False)
         self.btn_clear.setEnabled(False)
@@ -704,47 +637,21 @@ class CopyTab(QWidget):
         self._last_dst_root = None
         self.btn_pack.setEnabled(False)
         self.btn_pack.setVisible(False)
+        self.btn_open_dst.setEnabled(False)
+        self.btn_open_dst.setVisible(False)
         self.res_table.setRowCount(0)
         self.res_table.sync_empty_state()
         self.lbl_plan_stats.setText("未选择文件")
         self.lbl_copy_status.setText("列表已清空。")
 
     def build_options(self) -> CopyOptions:
-        idx = self.mode_group.checkedId()
-        mode_map = {
-            0: CopyTimeMode.EXACT,
-            1: CopyTimeMode.OFFSET_JITTER,
-            2: CopyTimeMode.SEQUENTIAL_STEP,
-            3: CopyTimeMode.RANDOM_RANGE,
-        }
-        mode = mode_map.get(idx, CopyTimeMode.EXACT)
-
-        jit_sec = self.spin_jit_val.value() * int(self.combo_jit_unit.currentData() or 1)
-        seq_unit = int(self.combo_seq_unit.currentData() or 60)
-        step_min = self.spin_seq_min.value() * seq_unit
-        step_max = self.spin_seq_max.value() * seq_unit
-        if step_max < step_min:
-            step_max = step_min
+        c_rule, m_rule = self.dual_editor.build_rules()
 
         gap_min = self.spin_gap_min.value() * 60
         gap_max = max(gap_min, self.spin_gap_max.value() * 60)
 
-        def _qdt(w: QDateTimeEdit) -> datetime:
-            qd = w.dateTime()
-            d, t = qd.date(), qd.time()
-            return ensure_local_dt(
-                datetime(d.year(), d.month(), d.day(), t.hour(), t.minute(), t.second())
-            )
-
-        ws = self.t_rand_ws.time()
-        we = self.t_rand_we.time()
-
         spread = SpreadConfig(
             spread_mode=SpreadMode.NONE,
-            jitter_seconds=jit_sec,
-            step_min_seconds=step_min,
-            step_max_seconds=step_max,
-            sort_by=str(self.combo_seq_sort.currentData() or "name"),
             avoid_duplicate_seconds=self.chk_dedup_sec.isChecked(),
             auto_edit_gap=self.chk_auto_edit_gap.isChecked(),
             edit_gap_min_seconds=gap_min,
@@ -752,24 +659,20 @@ class CopyTab(QWidget):
             realistic_folder_times=self.chk_realistic_folder.isChecked(),
         )
 
+        acc_val = str(
+            self.combo_accessed_policy.currentData()
+            or AccessedPolicy.FOLLOW_MODIFIED.value
+        )
+
         return CopyOptions(
-            mode=mode,
             preserve_structure=self.chk_preserve.isChecked(),
             sync_internal_metadata=self.chk_sync_meta.isChecked(),
-            shift_years=self.spin_off_y.value(),
-            shift_days=self.spin_off_d.value(),
-            shift_hours=self.spin_off_h.value(),
-            shift_minutes=self.spin_off_m.value(),
-            use_custom_start=self.chk_seq_custom_start.isChecked(),
-            custom_start=_qdt(self.dt_seq_start),
-            rand_start=_qdt(self.dt_rand_start),
-            rand_end=_qdt(self.dt_rand_end),
-            rand_work_hours_only=self.chk_rand_work_hours.isChecked(),
-            rand_work_start=time(ws.hour(), ws.minute(), ws.second()),
-            rand_work_end=time(we.hour(), we.minute(), we.second()),
-            rand_weekdays_only=self.chk_rand_weekdays.isChecked(),
-            rand_sort_ascending=self.chk_rand_sort_asc.isChecked(),
             spread=spread,
+            created_rule=c_rule,
+            modified_rule=m_rule,
+            accessed_policy=AccessedPolicy(acc_val),
+            enforce_order=self.chk_enforce_order.isChecked(),
+            smart_baseline=self.chk_smart_baseline.isChecked(),
         )
 
     def rebuild_preview(self) -> None:
@@ -792,39 +695,74 @@ class CopyTab(QWidget):
         self._render_plan_preview()
 
     def _render_plan_preview(self) -> None:
-        self.res_table.setRowCount(len(self._current_plan))
         dir_cnt = sum(1 for e in self._current_plan if e.is_dir)
         file_cnt = len(self._current_plan) - dir_cnt
         self.lbl_plan_stats.setText(f"{file_cnt} 文件 · {dir_cnt} 目录")
         self.lbl_copy_status.setText(f"已生成 {len(self._current_plan)} 项复制时间预览。")
 
-        for row, entry in enumerate(self._current_plan):
-            kind_item = QTableWidgetItem("目录" if entry.is_dir else "文件")
-            kind_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.res_table.setItem(row, 0, kind_item)
+        self.res_table.setUpdatesEnabled(False)
+        try:
+            self.res_table.setRowCount(len(self._current_plan))
+            for row, entry in enumerate(self._current_plan):
+                kind_item = QTableWidgetItem("目录" if entry.is_dir else "文件")
+                kind_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.res_table.setItem(row, 0, kind_item)
 
-            path_item = QTableWidgetItem(entry.rel_display)
-            path_item.setToolTip(f"源：{entry.src}\n目标：{entry.dst}")
-            self.res_table.setItem(row, 1, path_item)
+                path_item = QTableWidgetItem(entry.rel_display)
+                path_item.setToolTip(f"源：{entry.src}\n目标：{entry.dst}")
+                self.res_table.setItem(row, 1, path_item)
 
-            self.res_table.setItem(row, 2, QTableWidgetItem(entry.orig_times.format_pair()))
+                self.res_table.setItem(row, 2, QTableWidgetItem(entry.orig_times.format_pair()))
 
-            tgt_item = QTableWidgetItem(entry.planned_times.format_pair())
-            if (
-                entry.planned_times.created != entry.orig_times.created
-                or entry.planned_times.modified != entry.orig_times.modified
-            ):
-                tgt_item.setForeground(QColor("#1D4ED8"))
-            self.res_table.setItem(row, 3, tgt_item)
+                tgt_item = QTableWidgetItem(entry.planned_times.format_pair())
+                if (
+                    entry.planned_times.created != entry.orig_times.created
+                    or entry.planned_times.modified != entry.orig_times.modified
+                ):
+                    tgt_item.setForeground(QColor("#1D4ED8"))
+                self.res_table.setItem(row, 3, tgt_item)
 
-            st = QTableWidgetItem("待复制")
-            st.setForeground(QColor("#64748B"))
-            st.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.res_table.setItem(row, 4, st)
+                st = QTableWidgetItem("待复制")
+                st.setForeground(QColor("#64748B"))
+                st.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.res_table.setItem(row, 4, st)
+        finally:
+            self.res_table.setUpdatesEnabled(True)
 
         self.res_table.sync_empty_state()
 
+    def _set_busy_ui(self, busy: bool) -> None:
+        self._is_busy = busy
+        has_src = len(self.src_list.get_paths()) > 0
+        self.btn_add_files.setEnabled(not busy)
+        self.btn_add_dir.setEnabled(not busy)
+        self.btn_clear.setEnabled((not busy) and has_src)
+        self.src_list.setEnabled(not busy)
+        self.res_table.setEnabled(not busy)
+        self.dual_editor.setEnabled(not busy)
+        self.edit_dst.setEnabled(not busy)
+        self.btn_browse_dst.setEnabled(not busy)
+        self.chk_preserve.setEnabled(not busy)
+        self.advanced_section.setEnabled(not busy)
+        self.btn_run.setEnabled(not busy)
+        self.btn_reset_rules.setEnabled(not busy)
+        self.btn_cancel.setVisible(busy)
+        self.btn_cancel.setEnabled(busy)
+        self.progress.setVisible(busy)
+        if busy:
+            self.btn_reroll.setEnabled(False)
+            self.btn_pack.setEnabled(False)
+            self.btn_open_dst.setEnabled(False)
+            self.progress.setValue(0)
+        else:
+            self._sync_common_controls()
+
     def _start_copy(self) -> None:
+        if self.is_busy():
+            return
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self.rebuild_preview()
         paths = self.src_list.get_paths()
         if not paths:
             QMessageBox.information(self, "提示", "请先添加或拖入要复制的文件/文件夹。")
@@ -837,69 +775,165 @@ class CopyTab(QWidget):
         if not self._current_plan:
             self.rebuild_preview()
 
+        existing_dsts = [e.dst for e in self._current_plan if (not e.is_dir) and e.dst.exists()]
+        if existing_dsts:
+            ans = QMessageBox.warning(
+                self,
+                "目标文件已存在",
+                f"目标目录中已有 {len(existing_dsts)} 个同名文件，继续复制将会覆盖这些文件。\n确定继续吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+
         opts = self.build_options()
+        plan_snapshot = list(self._current_plan)
         self._last_dst_root = Path(dst_txt)
-        self.btn_run.setEnabled(False)
-        self.btn_reroll.setEnabled(False)
-        self.btn_pack.setEnabled(False)
-        self.progress.setVisible(True)
-        self.progress.setValue(0)
+        self._set_busy_ui(True)
         self.lbl_copy_status.setText("正在执行保时间复制...")
 
-        self._worker = CopyPlanWorker(list(self._current_plan), opts)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.finished.connect(self._on_finished)
-        self._worker.error.connect(self._on_error)
-        self._worker.start()
+        worker = CopyPlanWorker(plan_snapshot, opts)
+        self._worker = worker
+        worker.progress.connect(self._on_progress)
+        worker.completed.connect(self._on_finished)
+        worker.error.connect(self._on_error)
+        worker.finished.connect(lambda w=worker: self._cleanup_worker(w))
+        worker.start()
+
+    def _cancel_copy(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self.btn_cancel.setEnabled(False)
+            self.lbl_copy_status.setText("正在取消复制，请稍候...")
+            self._worker.requestInterruption()
+
+    def _cleanup_worker(self, worker: CopyPlanWorker) -> None:
+        if self._worker is worker:
+            self._worker = None
+        worker.deleteLater()
+
+    def is_busy(self) -> bool:
+        return bool(self._is_busy or (self._worker and self._worker.isRunning()))
+
+    def reset_rules(self) -> None:
+        """Reset dual-track copy rules to default exact mode and recompute preview."""
+        self.dual_editor.reset_to_defaults(emit_signal=False)
+        self.rebuild_preview()
+        self.lbl_copy_status.setText("已恢复默认时间规则。")
+
+    def reset_settings(self, status_text: str = "已恢复「保时间复制」默认设置。") -> None:
+        """Reset copy rules, target directory, and advanced options while keeping source paths."""
+        self.dual_editor.reset_to_defaults(emit_signal=False)
+        widgets: list[object] = [
+            self.edit_dst,
+            self.chk_preserve,
+            self.chk_sync_meta,
+            self.chk_realistic_folder,
+            self.chk_dedup_sec,
+            self.chk_auto_edit_gap,
+            self.spin_gap_min,
+            self.spin_gap_max,
+            self.chk_smart_baseline,
+            self.chk_enforce_order,
+            self.combo_accessed_policy,
+        ]
+        prev_blocked = [(w, w.blockSignals(True)) for w in widgets]
+        try:
+            paths = self.src_list.get_paths()
+            self.edit_dst.setText(str(paths[0].parent / "复制_保时间输出") if paths else "")
+            self.chk_preserve.setChecked(True)
+            self.chk_sync_meta.setChecked(True)
+            self.chk_realistic_folder.setChecked(True)
+            self.chk_dedup_sec.setChecked(True)
+            self.chk_auto_edit_gap.setChecked(False)
+            self.spin_gap_min.setValue(1)
+            self.spin_gap_max.setValue(30)
+            self.chk_smart_baseline.setChecked(True)
+            self.chk_enforce_order.setChecked(True)
+            self.combo_accessed_policy.setCurrentIndex(0)
+        finally:
+            for w, was in prev_blocked:
+                w.blockSignals(was)
+
+        self.advanced_section.set_expanded(False)
+        self.rebuild_preview()
+        self.lbl_copy_status.setText(status_text)
+
+    def shutdown_workers(self) -> None:
+        self._is_closing = True
+        self._is_busy = False
+        self._preview_timer.stop()
+        stop_worker(self._worker)
+        self._worker = None
 
     def _on_progress(self, cur: int, tot: int, msg: str) -> None:
+        if self._is_closing:
+            return
         self.progress.setMaximum(max(tot, 1))
         self.progress.setValue(cur)
         if msg:
             self.lbl_copy_status.setText(msg)
 
     def _on_error(self, msg: str) -> None:
-        self.btn_run.setEnabled(True)
-        self._sync_common_controls()
-        self.progress.setVisible(False)
+        if self._is_closing:
+            return
+        self._set_busy_ui(False)
         self.lbl_copy_status.setText(f"复制失败：{msg}")
         QMessageBox.critical(self, "复制失败", msg)
 
     def _on_finished(self, results: list[dict]) -> None:
-        self.btn_run.setEnabled(True)
-        self._sync_common_controls()
-        self.progress.setVisible(False)
-        has_pack = bool(results and self._last_dst_root)
+        if self._is_closing:
+            return
+        was_cancelled = bool(self._worker and self._worker.was_cancelled)
+        self._set_busy_ui(False)
+        has_pack = bool(results and self._last_dst_root and self._last_dst_root.is_dir())
         self.btn_pack.setEnabled(has_pack)
         self.btn_pack.setVisible(has_pack)
+        self.btn_open_dst.setEnabled(has_pack)
+        self.btn_open_dst.setVisible(has_pack)
 
         res_by_dst = {os.path.normcase(str(r["dst"])): r for r in results}
         ordered = [res_by_dst.get(os.path.normcase(str(e.dst))) for e in self._current_plan]
         display_rows = [r for r in ordered if r is not None] or results
 
-        self.res_table.setRowCount(len(display_rows))
         ok_cnt = 0
-        for row, r in enumerate(display_rows):
-            orig = r["orig_times"]
-            dst = r["dst_times"]
-            kind_item = QTableWidgetItem("目录" if r["is_dir"] else "文件")
-            kind_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.res_table.setItem(row, 0, kind_item)
-            self.res_table.setItem(row, 1, QTableWidgetItem(r.get("rel_display", str(r["dst"]))))
-            self.res_table.setItem(row, 2, QTableWidgetItem(orig.format_pair()))
-            self.res_table.setItem(row, 3, QTableWidgetItem(dst.format_pair()))
-            if r["matched"]:
-                ok_cnt += 1
-            layers = ", ".join(r.get("updated_layers", []))
-            ok_item = QTableWidgetItem("已完成" if r["matched"] else "存在偏差")
-            ok_item.setToolTip(f"目标路径：{r['dst']}\n已应用层：{layers}")
-            ok_item.setForeground(QColor("#15803D" if r["matched"] else "#B45309"))
-            ok_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.res_table.setItem(row, 4, ok_item)
+        self.res_table.setUpdatesEnabled(False)
+        try:
+            self.res_table.setRowCount(len(display_rows))
+            for row, r in enumerate(display_rows):
+                orig = r["orig_times"]
+                dst = r["dst_times"]
+                kind_item = QTableWidgetItem("目录" if r["is_dir"] else "文件")
+                kind_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.res_table.setItem(row, 0, kind_item)
+                self.res_table.setItem(row, 1, QTableWidgetItem(r.get("rel_display", str(r["dst"]))))
+                self.res_table.setItem(row, 2, QTableWidgetItem(orig.format_pair()))
+                self.res_table.setItem(row, 3, QTableWidgetItem(dst.format_pair()))
+                if r["matched"]:
+                    ok_cnt += 1
+                layers = ", ".join(r.get("updated_layers", []))
+                ok_item = QTableWidgetItem("已完成" if r["matched"] else "存在偏差")
+                ok_item.setToolTip(f"目标路径：{r['dst']}\n已应用层：{layers}")
+                ok_item.setForeground(QColor("#15803D" if r["matched"] else "#B45309"))
+                ok_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.res_table.setItem(row, 4, ok_item)
+        finally:
+            self.res_table.setUpdatesEnabled(True)
 
         self.res_table.sync_empty_state()
-        self.lbl_plan_stats.setText(f"完成 {ok_cnt}/{len(display_rows)}")
-        self.lbl_copy_status.setText(f"复制完成：{ok_cnt}/{len(display_rows)} 项时间校验通过。")
+        if was_cancelled:
+            self.lbl_plan_stats.setText(f"已取消 ({ok_cnt}/{len(display_rows)})")
+            self.lbl_copy_status.setText(f"复制已取消：已完成 {ok_cnt}/{len(display_rows)} 项。")
+        else:
+            self.lbl_plan_stats.setText(f"完成 {ok_cnt}/{len(display_rows)}")
+            self.lbl_copy_status.setText(f"复制完成：{ok_cnt}/{len(display_rows)} 项时间校验通过。")
+
+    def _open_dst_dir(self) -> None:
+        if self._last_dst_root and self._last_dst_root.is_dir():
+            try:
+                os.startfile(str(self._last_dst_root))  # type: ignore[attr-defined]
+            except OSError:
+                pass
 
     def _emit_pack(self) -> None:
         if self._last_dst_root and self._last_dst_root.is_dir():

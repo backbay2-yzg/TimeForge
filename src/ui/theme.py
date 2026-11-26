@@ -1,16 +1,20 @@
 """Clean minimalist desktop utility stylesheet for TimeForge."""
 
+from PySide6.QtGui import QFont
+
+
+def create_app_font() -> QFont:
+    """Create the default application font once to avoid universal QWidget QSS overhead."""
+    font = QFont("Microsoft YaHei UI")
+    font.setFamilies(["Microsoft YaHei UI", "Segoe UI", "sans-serif"])
+    font.setPixelSize(13)
+    return font
+
+
 APP_QSS = """
 QMainWindow, QDialog {
     background-color: #F8FAFC;
     color: #0F172A;
-    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    font-size: 13px;
-}
-
-QWidget {
-    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    font-size: 13px;
 }
 
 QWidget#TransparentBox {
@@ -75,6 +79,68 @@ QPushButton#TopTabBtn:checked {
     background-color: #EFF6FF;
     color: #2563EB;
     font-weight: 700;
+}
+
+QPushButton#TopActionBtn {
+    background-color: #FFFFFF;
+    color: #475569;
+    border: 1px solid #E2E8F0;
+    border-radius: 6px;
+    padding: 5px 22px 5px 11px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#TopActionBtn:hover {
+    background-color: #F8FAFC;
+    border-color: #CBD5E1;
+    color: #0F172A;
+}
+
+QPushButton#TopActionBtn:pressed {
+    background-color: #F1F5F9;
+}
+
+QPushButton#TopActionBtn:disabled {
+    background-color: #F8FAFC;
+    color: #94A3B8;
+    border-color: #E2E8F0;
+}
+
+QPushButton#TopActionBtn::menu-indicator {
+    subcontrol-origin: padding;
+    subcontrol-position: right center;
+    right: 7px;
+}
+
+QMenu {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 7px;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 6px 14px;
+    border-radius: 5px;
+    color: #1E293B;
+    font-size: 12px;
+}
+
+QMenu::item:selected {
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+}
+
+QMenu::item:disabled {
+    color: #94A3B8;
+    background-color: transparent;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: #E2E8F0;
+    margin: 4px 6px;
 }
 
 /* ---- Edge-to-Edge Split Panes ---- */
@@ -189,6 +255,57 @@ QPushButton#SegBtn:checked {
     font-weight: 700;
 }
 
+QPushButton#ModeGridBtn {
+    background-color: transparent;
+    color: #475569;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 4px 2px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#ModeGridBtn:hover {
+    color: #0F172A;
+    background-color: #E2E8F0;
+}
+
+QPushButton#ModeGridBtn:checked {
+    background-color: #FFFFFF;
+    color: #2563EB;
+    border: 1px solid #CBD5E1;
+    font-weight: 700;
+}
+
+QFrame#DualSummaryCard {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 7px;
+}
+
+QPushButton#SummaryRowBtn {
+    background-color: transparent;
+    color: #475569;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 3px 7px;
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+}
+
+QPushButton#SummaryRowBtn:hover {
+    background-color: #F8FAFC;
+    color: #0F172A;
+}
+
+QPushButton#SummaryRowBtn:checked {
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #BFDBFE;
+    font-weight: 600;
+}
+
 /* ---- Collapsible Accordion ---- */
 QPushButton#CollapseToggle {
     background-color: #F1F5F9;
@@ -293,6 +410,26 @@ QPushButton#GhostBtn:hover {
 }
 
 QPushButton#GhostBtn:disabled {
+    color: #94A3B8;
+    background-color: transparent;
+}
+
+QPushButton#GhostMutedBtn {
+    background-color: transparent;
+    color: #64748B;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#GhostMutedBtn:hover {
+    background-color: #F1F5F9;
+    color: #0F172A;
+}
+
+QPushButton#GhostMutedBtn:disabled {
     color: #94A3B8;
     background-color: transparent;
 }

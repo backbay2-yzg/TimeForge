@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import html
+import os
+from datetime import datetime
+from typing import Callable, Optional
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QDateTime, QEvent, QObject, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -17,6 +20,57 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.core.models import ensure_local_dt
+
+
+def is_test_or_offscreen_env() -> bool:
+    """Return True when running under pytest or Qt offscreen mode."""
+    return bool(
+        os.environ.get("PYTEST_CURRENT_TEST")
+        or os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
+    )
+
+
+def h_divider() -> QFrame:
+    """Create a 1px horizontal divider frame styled by theme.py."""
+    line = QFrame()
+    line.setObjectName("HDivider")
+    line.setFrameShape(QFrame.Shape.NoFrame)
+    line.setFixedHeight(1)
+    return line
+
+
+def dt_to_qdt(dt: datetime) -> QDateTime:
+    """Convert a Python datetime to a local QDateTime."""
+    local = ensure_local_dt(dt)
+    return QDateTime(
+        local.year,
+        local.month,
+        local.day,
+        local.hour,
+        local.minute,
+        local.second,
+    )
+
+
+def qdt_to_local_dt(qdt_or_widget) -> datetime:
+    """Convert a QDateTime or QDateTimeEdit widget to a timezone-aware local datetime."""
+    qd = qdt_or_widget.dateTime() if hasattr(qdt_or_widget, "dateTime") else qdt_or_widget
+    d, t = qd.date(), qd.time()
+    return ensure_local_dt(
+        datetime(d.year(), d.month(), d.day(), t.hour(), t.minute(), t.second())
+    )
+
+
+def format_bytes(size: int) -> str:
+    """Format a byte count into a human-readable string (B/KB/MB/GB)."""
+    val = float(max(0, int(size)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{int(val)} B" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024.0
+    return f"{size} B"
+
 
 class AutoHeightStackedWidget(QWidget):
     """Stacked container that collapses hidden pages so its size tightly tracks the active page."""
@@ -25,7 +79,8 @@ class AutoHeightStackedWidget(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self._pages: list[QWidget] = []
+        self._pages: list[Optional[QWidget]] = []
+        self._factories: list[Optional[Callable[[], QWidget]]] = []
         self._current_index = -1
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -35,6 +90,7 @@ class AutoHeightStackedWidget(QWidget):
     def addWidget(self, widget: QWidget) -> int:
         idx = len(self._pages)
         self._pages.append(widget)
+        self._factories.append(None)
         self._layout.addWidget(widget)
         if self._current_index == -1:
             self._current_index = 0
@@ -44,6 +100,31 @@ class AutoHeightStackedWidget(QWidget):
         self.updateGeometry()
         return idx
 
+    def addLazyWidget(self, factory: Callable[[], QWidget]) -> int:
+        """Register a deferred page factory materialized on first access or activation."""
+        idx = len(self._pages)
+        self._pages.append(None)
+        self._factories.append(factory)
+        if self._current_index == -1:
+            self._current_index = 0
+            self._materialize(0)
+        return idx
+
+    def _materialize(self, index: int) -> Optional[QWidget]:
+        if index < 0 or index >= len(self._pages):
+            return None
+        page = self._pages[index]
+        if page is None:
+            factory = self._factories[index]
+            if factory is not None:
+                self._factories[index] = None
+                page = factory()
+                self._pages[index] = page
+                self._layout.addWidget(page)
+                page.setVisible(index == self._current_index)
+                self.updateGeometry()
+        return page
+
     def count(self) -> int:
         return len(self._pages)
 
@@ -52,20 +133,22 @@ class AutoHeightStackedWidget(QWidget):
 
     def currentWidget(self) -> Optional[QWidget]:
         if 0 <= self._current_index < len(self._pages):
-            return self._pages[self._current_index]
+            return self._materialize(self._current_index)
         return None
 
     def widget(self, index: int) -> Optional[QWidget]:
         if 0 <= index < len(self._pages):
-            return self._pages[index]
+            return self._materialize(index)
         return None
 
     def setCurrentIndex(self, index: int) -> None:
         if index < 0 or index >= len(self._pages) or index == self._current_index:
             return
         self._current_index = index
+        self._materialize(index)
         for idx, page in enumerate(self._pages):
-            page.setVisible(idx == index)
+            if page is not None:
+                page.setVisible(idx == index)
         self.updateGeometry()
         self.currentChanged.emit(index)
 
@@ -193,13 +276,17 @@ class EmptyStateOverlay(QLabel):
         self.setGeometry(viewport.rect())
 
     def set_messages(self, title: str, subtitle: str = "") -> None:
+        safe_title = html.escape(title)
         if subtitle:
+            safe_sub = html.escape(subtitle)
             self.setText(
-                f"<div style='color:#475569; font-size:14px; font-weight:600;'>{title}</div>"
-                f"<div style='color:#94A3B8; font-size:12px; margin-top:6px;'>{subtitle}</div>"
+                f"<div style='color:#475569; font-size:14px; font-weight:600;'>{safe_title}</div>"
+                f"<div style='color:#94A3B8; font-size:12px; margin-top:6px;'>{safe_sub}</div>"
             )
         else:
-            self.setText(f"<div style='color:#475569; font-size:14px; font-weight:600;'>{title}</div>")
+            self.setText(
+                f"<div style='color:#475569; font-size:14px; font-weight:600;'>{safe_title}</div>"
+            )
 
     def set_empty(self, is_empty: bool) -> None:
         if is_empty and self.parentWidget() is not None:

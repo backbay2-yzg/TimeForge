@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication
 from src.core.backup_manager import BackupManager
 from src.core.copy_engine import build_copy_plan, execute_copy_plan
 from src.core.models import (
+    AccessedPolicy,
     CopyOptions,
     CopyTimeMode,
     FilePlanItem,
@@ -34,11 +35,14 @@ from src.core.models import (
     SpreadMode,
     TimeRule,
     TimestampSet,
+    TrackMode,
+    TrackRule,
     ensure_local_dt,
 )
 from src.core.processor import inspect_file, process_batch
 from src.core.rule_engine import (
     compute_batch_targets,
+    compute_dual_track_batch,
     compute_target_timestamps,
     derive_realistic_folder_times,
     get_replace_precision_bounds,
@@ -762,9 +766,10 @@ def test_gui_headless_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert win.drop_table.rowCount() == 1
     assert win.drop_table.plan_items[0].effective_target.created.year == 2024
 
-    # Switch to Time Shift mode in RulePanel and confirm preview updates
-    win.rule_panel.mode_group.button(1).click()
-    win.rule_panel.spin_shift_years.setValue(2)
+    # Switch to Time Shift mode in RulePanel (Created track) and confirm preview updates
+    ce = win.rule_panel.dual_editor.created_editor
+    ce.set_mode(TrackMode.TIME_SHIFT)
+    ce.spin_shift_years.setValue(2)
     assert win.drop_table.plan_items[0].effective_target.created.year == 2025
     win.close()
 
@@ -1008,14 +1013,16 @@ def test_gui_copy_tab_preview_and_rule_spread(
 
     win = MainWindow(backup_mgr=BackupManager(tmp_path / "bak"))
 
-    # CopyTab: add folder, switch to Offset+Jitter, verify preview & re-roll
+    # CopyTab: add folder, switch Created to TIME_SHIFT + Jitter, verify preview & re-roll
     ct = win.page_copy
     ct.src_list.add_paths([src_dir])
     ct._on_paths_added([src_dir])
-    ct.mode_group.button(1).click()  # OFFSET_JITTER
-    ct.spin_off_y.setValue(1)
-    ct.spin_jit_val.setValue(120)
-    ct.combo_jit_unit.setCurrentIndex(0)  # seconds
+    ct_ce = ct.dual_editor.created_editor
+    ct_ce.set_mode(TrackMode.TIME_SHIFT)
+    ct_ce.spin_shift_years.setValue(1)
+    ct_ce.chk_jitter.setChecked(True)
+    ct_ce.spin_jitter_val.setValue(120)
+    ct_ce.combo_jitter_unit.setCurrentIndex(0)  # seconds
     assert ct.res_table.rowCount() == 3  # 1 dir + 2 files
     first_planned = [e.planned_times.created for e in ct._current_plan]
     assert all(dt.year == 2024 for dt in first_planned)
@@ -1023,9 +1030,11 @@ def test_gui_copy_tab_preview_and_rule_spread(
     second_planned = [e.planned_times.created for e in ct._current_plan]
     assert first_planned != second_planned
 
-    # MainWindow RulePanel spread integration
+    # MainWindow RulePanel SEQUENTIAL_STEP integration (with custom 2024 start)
     win.scan_paths_sync([src_dir])
-    win.rule_panel.combo_spread.setCurrentIndex(2)  # SEQUENTIAL_STEP
+    rp_ce = win.rule_panel.dual_editor.created_editor
+    rp_ce.set_mode(TrackMode.SEQUENTIAL_STEP)
+    rp_ce.chk_step_custom_start.setChecked(True)
     t_a = win.drop_table.plan_items[0].effective_target.created
     t_b = win.drop_table.plan_items[1].effective_target.created
     assert t_a != t_b and t_a.year == 2024 and t_b.year == 2024
@@ -1336,14 +1345,15 @@ def test_gui_partial_replace_controls_and_preview(
     win = MainWindow(backup_mgr=BackupManager(tmp_path / "bak"))
     win.scan_paths_sync([f])
     rp = win.rule_panel
+    ce = rp.dual_editor.created_editor
 
     # Default precision is YEAR: only year row visible
-    assert rp.combo_replace_precision.currentData() == ReplacePrecision.YEAR.value
-    assert not rp.spin_target_year.isHidden()
-    assert rp.spin_target_month.isHidden()
-    assert rp.spin_target_day.isHidden()
-    assert rp.spin_target_hour.isHidden()
-    assert rp.spin_target_minute.isHidden()
+    assert ce.combo_replace_precision.currentData() == ReplacePrecision.YEAR.value
+    assert not ce.spin_target_year.isHidden()
+    assert ce.spin_target_month.isHidden()
+    assert ce.spin_target_day.isHidden()
+    assert ce.spin_target_hour.isHidden()
+    assert ce.spin_target_minute.isHidden()
 
     # Check dynamic visibility across all 5 precision modes
     expected_vis = [
@@ -1354,40 +1364,40 @@ def test_gui_partial_replace_controls_and_preview(
         (4, False, False, False, False, False),
     ]
     for idx, h_y, h_mo, h_d, h_h, h_mi in expected_vis:
-        rp.combo_replace_precision.setCurrentIndex(idx)
-        assert rp.spin_target_year.isHidden() is h_y
-        assert rp.spin_target_month.isHidden() is h_mo
-        assert rp.spin_target_day.isHidden() is h_d
-        assert rp.spin_target_hour.isHidden() is h_h
-        assert rp.spin_target_minute.isHidden() is h_mi
+        ce.combo_replace_precision.setCurrentIndex(idx)
+        assert ce.spin_target_year.isHidden() is h_y
+        assert ce.spin_target_month.isHidden() is h_mo
+        assert ce.spin_target_day.isHidden() is h_d
+        assert ce.spin_target_hour.isHidden() is h_h
+        assert ce.spin_target_minute.isHidden() is h_mi
 
     # Dynamic month-end max-day clamping
-    rp.combo_replace_precision.setCurrentIndex(2)  # DATE
-    rp.spin_target_year.setValue(2024)
-    rp.spin_target_month.setValue(1)
-    rp.spin_target_day.setValue(31)
-    assert rp.spin_target_day.maximum() == 31
-    assert rp.spin_target_day.value() == 31
+    ce.combo_replace_precision.setCurrentIndex(2)  # DATE
+    ce.spin_target_year.setValue(2024)
+    ce.spin_target_month.setValue(1)
+    ce.spin_target_day.setValue(31)
+    assert ce.spin_target_day.maximum() == 31
+    assert ce.spin_target_day.value() == 31
 
-    rp.spin_target_month.setValue(2)
-    assert rp.spin_target_day.maximum() == 29
-    assert rp.spin_target_day.value() == 29
+    ce.spin_target_month.setValue(2)
+    assert ce.spin_target_day.maximum() == 29
+    assert ce.spin_target_day.value() == 29
 
-    rp.spin_target_year.setValue(2023)
-    assert rp.spin_target_day.maximum() == 28
-    assert rp.spin_target_day.value() == 28
+    ce.spin_target_year.setValue(2023)
+    assert ce.spin_target_day.maximum() == 28
+    assert ce.spin_target_day.value() == 28
 
-    rp.spin_target_month.setValue(4)
-    assert rp.spin_target_day.maximum() == 30
-    rp.spin_target_day.setValue(30)
-    assert rp.spin_target_day.value() == 30
+    ce.spin_target_month.setValue(4)
+    assert ce.spin_target_day.maximum() == 30
+    ce.spin_target_day.setValue(30)
+    assert ce.spin_target_day.value() == 30
 
     # Live preview updates across all 5 precisions
-    rp.spin_target_year.setValue(2025)
-    rp.spin_target_month.setValue(11)
-    rp.spin_target_day.setValue(15)
-    rp.spin_target_hour.setValue(14)
-    rp.spin_target_minute.setValue(30)
+    ce.spin_target_year.setValue(2025)
+    ce.spin_target_month.setValue(11)
+    ce.spin_target_day.setValue(15)
+    ce.spin_target_hour.setValue(14)
+    ce.spin_target_minute.setValue(30)
 
     preview_expectations = [
         (0, datetime(2025, 3, 10, 8, 15, 12), datetime(2025, 8, 20, 16, 40, 49)),
@@ -1397,7 +1407,7 @@ def test_gui_partial_replace_controls_and_preview(
         (4, datetime(2025, 11, 15, 14, 30, 12), datetime(2025, 11, 15, 14, 30, 49)),
     ]
     for idx, exp_c, exp_m in preview_expectations:
-        rp.combo_replace_precision.setCurrentIndex(idx)
+        ce.combo_replace_precision.setCurrentIndex(idx)
         tgt = win.drop_table.plan_items[0].effective_target
         assert tgt is not None
         assert tgt.created == ensure_local_dt(exp_c)
@@ -1459,18 +1469,19 @@ def test_gui_refactored_layout_and_controls(
     assert "2023" in rp.advanced_section.summary_label.text()
     rp.advanced_section.set_expanded(True)
     assert rp.advanced_section.is_expanded()
-    rp.combo_spread.setCurrentIndex(1)
-    assert "随机抖动" in rp.advanced_section.summary_label.text()
+    rp.chk_auto_edit_gap.setChecked(True)
+    assert "创=改耗时" in rp.advanced_section.summary_label.text()
     rp.edit_watch_year.setText("2022")
     assert "2022" in rp.advanced_section.summary_label.text()
     rp.advanced_section.set_expanded(False)
 
-    h_shift = rp.mode_stack.widget(1).sizeHint().height()
-    h_rand = rp.mode_stack.widget(3).sizeHint().height()
-    rp.mode_group.button(1).click()
-    assert rp.mode_stack.sizeHint().height() == h_shift
-    rp.mode_group.button(3).click()
-    assert rp.mode_stack.sizeHint().height() == h_rand
+    ce = rp.dual_editor.created_editor
+    h_shift = ce.mode_stack.widget(ce._mode_to_idx[TrackMode.TIME_SHIFT]).sizeHint().height()
+    h_rand = ce.mode_stack.widget(ce._mode_to_idx[TrackMode.RANDOM_RANGE]).sizeHint().height()
+    ce.set_mode(TrackMode.TIME_SHIFT)
+    assert ce.mode_stack.sizeHint().height() == h_shift
+    ce.set_mode(TrackMode.RANDOM_RANGE)
+    assert ce.mode_stack.sizeHint().height() == h_rand
 
     # CopyTab 5-column preview, source strip visibility, and AutoHeightStackedWidget collapse
     ct = win.page_copy
@@ -1478,8 +1489,9 @@ def test_gui_refactored_layout_and_controls(
     assert ct.source_strip.isHidden()
     assert not ct.res_table.empty_overlay.isHidden()
     assert not ct.advanced_section.is_expanded()
-    exact_h = ct.mode_stack.sizeHint().height()
-    rand_h = ct.mode_stack.widget(3).sizeHint().height()
+    ct_ce = ct.dual_editor.created_editor
+    exact_h = ct_ce.mode_stack.sizeHint().height()
+    rand_h = ct_ce.mode_stack.widget(ct_ce._mode_to_idx[TrackMode.RANDOM_RANGE]).sizeHint().height()
     assert exact_h < rand_h
 
     ct.src_list.add_paths([f1])
@@ -1644,7 +1656,7 @@ def test_gui_post_inspect_random_lock_watch_year_and_tab_fixes(
     assert Path(win.rule_panel.edit_out_dir.text()) == tmp_path / "输出_已修改时间"
 
     # 2. Changing watch year re-evaluates findings without rescan & keeps random preview intact
-    win.rule_panel.mode_group.button(3).click()
+    win.rule_panel.dual_editor.created_editor.set_mode(TrackMode.RANDOM_RANGE)
     preview_c = win.drop_table.plan_items[0].effective_target.created
     win.rule_panel.edit_watch_year.setText("2022")
     assert "正常" in win.drop_table.item(0, DropTableWidget.COL_STATUS).text()
@@ -1706,5 +1718,581 @@ def test_gui_post_inspect_random_lock_watch_year_and_tab_fixes(
     bt = win.page_backup
     assert bt.table.wordWrap() is False
     assert bt.table.textElideMode() == Qt.TextElideMode.ElideMiddle
+
+    win.close()
+
+
+def test_dual_track_rule_engine_all_combinations(tmp_path: Path) -> None:
+    files: list[Path] = []
+    inspections = []
+    orig_c = datetime(2022, 3, 10, 9, 0, 0)
+    orig_m = datetime(2022, 8, 20, 14, 0, 0)
+    orig_a = datetime(2022, 9, 1, 16, 0, 0)
+    for idx, nm in enumerate(("item10.txt", "item2.txt", "item1.txt")):
+        p = tmp_path / nm
+        p.write_text(nm, encoding="utf-8")
+        set_file_times(p, TimestampSet(orig_c, orig_m, orig_a))
+        files.append(p)
+        inspections.append(inspect_file(p, old_year_watch="2022"))
+
+    # 1. Created KEEP_ORIGINAL + Modified FIXED (enforce_order=False allows modified < created)
+    rule_keep_c = TimeRule(
+        created_rule=TrackRule(mode=TrackMode.KEEP_ORIGINAL),
+        modified_rule=TrackRule(
+            mode=TrackMode.FIXED,
+            fixed_dt=datetime(2021, 1, 5, 11, 0, 0),
+        ),
+        enforce_order=False,
+        accessed_policy=AccessedPolicy.KEEP_ORIGINAL,
+    )
+    res1 = compute_batch_targets(inspections, rule_keep_c, rng=random.Random(1))
+    for t in res1:
+        assert t.created == ensure_local_dt(orig_c)
+        assert t.modified == ensure_local_dt(datetime(2021, 1, 5, 11, 0, 0))
+        assert t.accessed == ensure_local_dt(orig_a)
+
+    # 2. Created PARTIAL_REPLACE(2024) + Modified KEEP_ORIGINAL with enforce_order=True clamps modified >= created
+    rule_keep_m = TimeRule(
+        created_rule=TrackRule(
+            mode=TrackMode.PARTIAL_REPLACE,
+            replace_precision=ReplacePrecision.YEAR,
+            target_year=2024,
+        ),
+        modified_rule=TrackRule(mode=TrackMode.KEEP_ORIGINAL),
+        enforce_order=True,
+    )
+    res2 = compute_batch_targets(inspections, rule_keep_m)
+    for t in res2:
+        assert t.created == ensure_local_dt(datetime(2024, 3, 10, 9, 0, 0))
+        assert t.modified == t.created
+        assert t.accessed == t.modified
+
+    # 3. Created FIXED + Modified RELATIVE_LAG (fixed min==max and random min<max + work window)
+    rule_lag_fixed = TimeRule(
+        created_rule=TrackRule(
+            mode=TrackMode.FIXED,
+            fixed_dt=datetime(2024, 5, 17, 17, 30, 0),  # Friday 17:30
+        ),
+        modified_rule=TrackRule(
+            mode=TrackMode.RELATIVE_LAG,
+            lag_min_seconds=3600,
+            lag_max_seconds=3600,
+            lag_weekdays_only=True,
+            lag_work_hours_only=True,
+            lag_work_start=time(9, 0, 0),
+            lag_work_end=time(18, 0, 0),
+        ),
+    )
+    res_lag = compute_batch_targets(inspections[:1], rule_lag_fixed)
+    # 17:30 + 1h = 18:30 (past work_end 18:00 on Friday) -> advances to Monday 2024-05-20 09:00
+    assert res_lag[0].modified == ensure_local_dt(datetime(2024, 5, 20, 9, 0, 0))
+
+    # 4. Overlapping RANDOM_RANGE + RANDOM_RANGE with enforce_order=True vs False
+    r_start = datetime(2024, 6, 3, 9, 0, 0)
+    r_end = datetime(2024, 6, 7, 18, 0, 0)
+    rule_rnd_ordered = TimeRule(
+        created_rule=TrackRule(
+            mode=TrackMode.RANDOM_RANGE,
+            rand_start=r_start,
+            rand_end=r_end,
+            rand_work_hours_only=True,
+            rand_weekdays_only=True,
+        ),
+        modified_rule=TrackRule(
+            mode=TrackMode.RANDOM_RANGE,
+            rand_start=r_start,
+            rand_end=r_end,
+            rand_work_hours_only=True,
+            rand_weekdays_only=True,
+        ),
+        enforce_order=True,
+    )
+    res_rnd = compute_batch_targets(inspections, rule_rnd_ordered, rng=random.Random(77))
+    assert len({int(t.created.timestamp()) for t in res_rnd}) == 3
+    assert len({int(t.modified.timestamp()) for t in res_rnd}) == 3
+    assert all(t.created < t.modified for t in res_rnd)
+
+    # 5. Independent SEQUENTIAL_STEP on Created & Modified
+    rule_seq = TimeRule(
+        created_rule=TrackRule(
+            mode=TrackMode.SEQUENTIAL_STEP,
+            step_use_custom_start=True,
+            step_custom_start=datetime(2024, 4, 1, 9, 0, 0),
+            step_min_seconds=60,
+            step_max_seconds=60,
+            step_sort_by="name",
+        ),
+        modified_rule=TrackRule(
+            mode=TrackMode.SEQUENTIAL_STEP,
+            step_use_custom_start=True,
+            step_custom_start=datetime(2024, 4, 2, 14, 0, 0),
+            step_min_seconds=300,
+            step_max_seconds=300,
+            step_sort_by="name",
+        ),
+    )
+    res_seq = compute_batch_targets(inspections, rule_seq)
+    # inspections order is [item10, item2, item1]; natural sort is item1 < item2 < item10
+    assert res_seq[2].created == ensure_local_dt(datetime(2024, 4, 1, 9, 0, 0))
+    assert res_seq[1].created == ensure_local_dt(datetime(2024, 4, 1, 9, 1, 0))
+    assert res_seq[0].created == ensure_local_dt(datetime(2024, 4, 1, 9, 2, 0))
+    assert res_seq[2].modified == ensure_local_dt(datetime(2024, 4, 2, 14, 0, 0))
+    assert res_seq[1].modified == ensure_local_dt(datetime(2024, 4, 2, 14, 5, 0))
+    assert res_seq[0].modified == ensure_local_dt(datetime(2024, 4, 2, 14, 10, 0))
+
+    # 6. Per-track jitter on Modified only (Created stays deterministic)
+    rule_jit_m = TimeRule(
+        created_rule=TrackRule(
+            mode=TrackMode.FIXED,
+            fixed_dt=datetime(2024, 7, 1, 10, 0, 0),
+            jitter_enabled=False,
+        ),
+        modified_rule=TrackRule(
+            mode=TrackMode.FIXED,
+            fixed_dt=datetime(2024, 7, 1, 15, 0, 0),
+            jitter_enabled=True,
+            jitter_seconds=300,
+        ),
+    )
+    res_jm = compute_batch_targets(inspections, rule_jit_m, rng=random.Random(19))
+    assert len({int(t.created.timestamp()) for t in res_jm}) == 1
+    assert len({int(t.modified.timestamp()) for t in res_jm}) == 3
+
+    # 7. End-to-end process_batch on DOCX & PDF with Created=2024 and Modified=2025
+    doc_dir = tmp_path / "docs_dual"
+    doc_dir.mkdir()
+    docx_p = doc_dir / "dual.docx"
+    _make_ooxml_docx(
+        docx_p,
+        "2023-03-01T02:00:00Z",
+        "2023-03-01T04:00:00Z",
+        comment_iso="2023-04-01T05:00:00Z",
+    )
+    pdf_p = doc_dir / "dual.pdf"
+    _make_pdf_with_xmp_and_incremental(pdf_p)
+    for p in (docx_p, pdf_p):
+        set_file_times(
+            p,
+            TimestampSet(
+                datetime(2023, 3, 1, 10, 0, 0),
+                datetime(2023, 3, 1, 12, 0, 0),
+                datetime(2023, 3, 1, 12, 0, 0),
+            ),
+        )
+
+    dual_rule = TimeRule(
+        created_rule=TrackRule(
+            mode=TrackMode.PARTIAL_REPLACE,
+            replace_precision=ReplacePrecision.YEAR,
+            target_year=2024,
+        ),
+        modified_rule=TrackRule(
+            mode=TrackMode.PARTIAL_REPLACE,
+            replace_precision=ReplacePrecision.YEAR,
+            target_year=2025,
+        ),
+        old_year_watch="2023",
+    )
+    out_dual = tmp_path / "out_dual"
+    opts_dual = ProcessOptions(
+        output_mode="output_dir",
+        output_dir=out_dual,
+        shift_office_revisions=True,
+        sync_folder_times=True,
+    )
+    plan_dual = [
+        FilePlanItem(inspection=inspect_file(p, "2023"))
+        for p in (docx_p, pdf_p)
+    ]
+    res_dual = process_batch(plan_dual, dual_rule, opts_dual, rng=random.Random(5))
+    assert len(res_dual) == 2 and all(r.success for r in res_dual)
+    for r in res_dual:
+        assert not r.post_inspection.has_warnings
+        assert r.post_inspection.fs_times.created.year == 2024
+        assert r.post_inspection.fs_times.modified.year == 2025
+        assert r.post_inspection.internal_created.year == 2024
+        assert r.post_inspection.internal_modified.year == 2025
+    out_folder_ts = get_file_times(out_dual)
+    assert out_folder_ts.created.year == 2024
+    assert out_folder_ts.modified.year == 2025
+
+
+def test_dual_track_copy_plan_and_execution(tmp_path: Path) -> None:
+    src = tmp_path / "copy_dual_src"
+    src.mkdir()
+    f1 = src / "a.txt"
+    f2 = src / "b.docx"
+    f1.write_text("alpha", encoding="utf-8")
+    _make_ooxml_docx(f2, "2023-05-10T02:00:00Z", "2023-05-10T02:00:00Z")
+    ts_orig = TimestampSet(
+        datetime(2023, 5, 10, 10, 0, 0),
+        datetime(2023, 5, 10, 10, 0, 0),
+        datetime(2023, 5, 10, 10, 0, 0),
+    )
+    for p in (f1, f2, src):
+        set_file_times(p, ts_orig)
+
+    # 1. Pure exact via dual-track KEEP_ORIGINAL + FOLLOW_CREATED
+    dst_exact = tmp_path / "dst_exact"
+    opts_exact = CopyOptions(
+        created_rule=TrackRule(mode=TrackMode.KEEP_ORIGINAL),
+        modified_rule=TrackRule(mode=TrackMode.FOLLOW_CREATED),
+    )
+    assert opts_exact.is_pure_exact
+    plan_ex = build_copy_plan([src], dst_exact, opts_exact)
+    execute_copy_plan(plan_ex, opts_exact)
+    assert get_file_times(dst_exact / "copy_dual_src" / "a.txt").created == ts_orig.created
+    assert get_file_times(dst_exact / "copy_dual_src" / "a.txt").modified == ts_orig.modified
+
+    # 2. Created KEEP_ORIGINAL + Modified RELATIVE_LAG (10~20 min)
+    dst_lag = tmp_path / "dst_lag"
+    opts_lag = CopyOptions(
+        created_rule=TrackRule(mode=TrackMode.KEEP_ORIGINAL),
+        modified_rule=TrackRule(
+            mode=TrackMode.RELATIVE_LAG,
+            lag_min_seconds=600,
+            lag_max_seconds=1200,
+        ),
+        sync_internal_metadata=True,
+    )
+    assert not opts_lag.is_pure_exact
+    plan_lag = build_copy_plan([src], dst_lag, opts_lag, rng=random.Random(13))
+    res_lag = execute_copy_plan(plan_lag, opts_lag)
+    assert all(r["matched"] for r in res_lag)
+    t_a = get_file_times(dst_lag / "copy_dual_src" / "a.txt")
+    t_b = get_file_times(dst_lag / "copy_dual_src" / "b.docx")
+    assert t_a.created == ts_orig.created
+    assert 600 <= (t_a.modified - t_a.created).total_seconds() <= 1205
+    insp_b = inspect_file(dst_lag / "copy_dual_src" / "b.docx", "2023")
+    assert insp_b.internal_created == ts_orig.created
+    assert abs((insp_b.internal_modified - t_b.modified).total_seconds()) < 2.0
+
+
+def test_gui_dual_track_editors_and_archive_custom_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time as time_mod
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+
+    f = tmp_path / "gui_dual.txt"
+    f.write_text("dual", encoding="utf-8")
+    orig_dt = datetime(2023, 5, 10, 9, 0, 0)
+    set_file_times(f, TimestampSet(orig_dt, orig_dt, orig_dt))
+
+    win = MainWindow(backup_mgr=BackupManager(tmp_path / "bak"))
+    win.scan_paths_sync([f])
+    rp = win.rule_panel
+    de = rp.dual_editor
+
+    # 1. Switching Created/Modified tabs and summary rows does NOT re-roll random preview
+    de.created_editor.set_mode(TrackMode.RANDOM_RANGE)
+    assert not rp.btn_reroll.isHidden()
+    snap_c = win.drop_table.plan_items[0].effective_target.created
+    de.set_active_track(1)
+    assert de.active_track() == 1
+    assert win.drop_table.plan_items[0].effective_target.created == snap_c
+    de.btn_summary_created.click()
+    assert de.active_track() == 0
+    assert win.drop_table.plan_items[0].effective_target.created == snap_c
+
+    # 2. Independent Modified RELATIVE_LAG updates summary card and effective modified target
+    de.created_editor.set_mode(TrackMode.FIXED)
+    de.created_editor.dt_fixed.setDateTime(
+        win.rule_panel.dual_editor.created_editor.dt_fixed.dateTime()
+    )
+    de.set_active_track(1)
+    de.modified_editor.set_mode(TrackMode.RELATIVE_LAG)
+    de.modified_editor.spin_lag_min.setValue(30)
+    de.modified_editor.spin_lag_max.setValue(30)
+    de.modified_editor.combo_lag_unit.setCurrentIndex(1)  # minutes
+    assert "相对顺延" in de.btn_summary_modified.text()
+    eff = win.drop_table.plan_items[0].effective_target
+    assert (eff.modified - eff.created).total_seconds() == 1800
+
+    # 3. CopyTab defaults to pure exact, enables dual-track independent rules cleanly
+    ct = win.page_copy
+    assert ct.build_options().is_pure_exact
+    assert ct.btn_reroll.isHidden()
+    ct.src_list.add_paths([f])
+    ct._on_paths_added([f])
+    ct.dual_editor.set_active_track(1)
+    ct.dual_editor.modified_editor.set_mode(TrackMode.RANDOM_RANGE)
+    assert not ct.build_options().is_pure_exact
+    assert not ct.btn_reroll.isHidden()
+    entry = next(e for e in ct._current_plan if not e.is_dir)
+    assert entry.planned_times.created == ensure_local_dt(orig_dt)
+    assert entry.planned_times.modified >= entry.planned_times.created
+
+    # 4. ArchiveTab custom dual-track timestamp creation & verification
+    at = win.page_archive
+    at.pack_list.add_paths([f])
+    at._on_pack_paths_added([f])
+    arc_out = tmp_path / "dual_custom.zip"
+    at.edit_pack_out.setText(str(arc_out))
+    at.chk_sync_arc_time.setChecked(False)
+    assert not at._arc_custom_box.isHidden()
+
+    # Set Created = fixed 2024-03-15 10:00:00, Modified = lag 45..45 min (10:45:00)
+    from PySide6.QtCore import QDateTime
+
+    at.combo_arc_c_mode.setCurrentIndex(0)  # fixed
+    at.dt_arc_c_fixed.setDateTime(QDateTime(2024, 3, 15, 10, 0, 0))
+    at.arc_track_group.button(1).click()
+    at.combo_arc_m_mode.setCurrentIndex(1)  # lag
+    at.spin_arc_lag_min.setValue(45)
+    at.spin_arc_lag_max.setValue(45)
+    at.combo_arc_lag_unit.setCurrentIndex(1)  # minutes
+    assert at._preview_arc_times is not None
+    assert at._preview_arc_times.created == ensure_local_dt(datetime(2024, 3, 15, 10, 0, 0))
+    assert at._preview_arc_times.modified == ensure_local_dt(datetime(2024, 3, 15, 10, 45, 0))
+
+    # Also test random mode reroll visibility
+    at.combo_arc_m_mode.setCurrentIndex(3)  # random
+    assert not at.btn_arc_reroll.isHidden()
+    at.combo_arc_m_mode.setCurrentIndex(1)  # back to fixed 45 min lag
+
+    at._start_pack()
+    while at._pack_worker and at._pack_worker.isRunning():
+        app.processEvents()
+        time_mod.sleep(0.02)
+    for _ in range(15):
+        app.processEvents()
+
+    assert arc_out.is_file()
+    arc_fs = get_file_times(arc_out)
+    assert arc_fs.created == ensure_local_dt(datetime(2024, 3, 15, 10, 0, 0))
+    assert arc_fs.modified == ensure_local_dt(datetime(2024, 3, 15, 10, 45, 0))
+
+    win.close()
+
+
+def test_gui_close_event_stops_running_workers_and_quits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time as time_mod
+    from PySide6.QtCore import QThread, QTimer, Signal
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+
+    msgbox_calls: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        staticmethod(lambda *a, **k: msgbox_calls.append("critical") or QMessageBox.StandardButton.Ok),
+    )
+
+    class _SlowScanWorker(QThread):
+        progress = Signal(int, int, str)
+        finished = Signal(list)
+        error = Signal(str)
+
+        def run(self) -> None:
+            while not self.isInterruptionRequested():
+                time_mod.sleep(0.02)
+            self.error.emit("late error after interruption")
+
+    win = MainWindow(backup_mgr=BackupManager(tmp_path / "bak"))
+    win.show()
+
+    slow = _SlowScanWorker()
+    slow.error.connect(win._on_worker_error)
+    win._scan_worker = slow
+    slow.start()
+    while not slow.isRunning():
+        time_mod.sleep(0.01)
+    assert slow.isRunning()
+
+    QTimer.singleShot(60, win.close)
+    rc = app.exec()
+    assert rc == 0
+    assert win._is_closing is True
+    assert win._scan_worker is None
+    assert not slow.isRunning()
+    assert msgbox_calls == []
+
+    # Verify create_preserving_zip cooperative cancellation leaves no partial or temp archive
+    src_f = tmp_path / "cancel_src.txt"
+    src_f.write_text("cancel test", encoding="utf-8")
+    cancel_zip = tmp_path / "cancelled.zip"
+    res = create_preserving_zip([src_f], cancel_zip, cancel_flag=lambda: True)
+    assert res["cancelled"] is True
+    assert not cancel_zip.exists()
+    assert not list(tmp_path.glob(".cancelled.zip.tmp_*"))
+
+
+def test_gui_reset_rules_current_page_and_all_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QDateTime
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+
+    f = tmp_path / "reset_sample.txt"
+    f.write_text("reset", encoding="utf-8")
+    orig_dt = datetime(2023, 5, 10, 9, 0, 0)
+    set_file_times(f, TimestampSet(orig_dt, orig_dt, orig_dt))
+
+    win = MainWindow(backup_mgr=BackupManager(tmp_path / "bak"))
+    win.resize(920, 600)
+    win.show()
+    app.processEvents()
+    assert win.btn_reset_menu.geometry().right() <= win.width()
+
+    win.scan_paths_sync([f])
+    rp = win.rule_panel
+    de = rp.dual_editor
+
+    # 1. Batch page: customize rules (including non-active mode params), output, advanced, and manual override
+    manual_ts = TimestampSet(
+        datetime(2022, 1, 2, 3, 4, 5),
+        datetime(2022, 1, 2, 4, 4, 5),
+        datetime(2022, 1, 2, 4, 4, 5),
+    )
+    win.drop_table.plan_items[0].manual_override = manual_ts
+
+    de.created_editor.set_mode(TrackMode.RANDOM_RANGE)
+    de.created_editor.dt_rand_start.setDateTime(QDateTime(2022, 3, 1, 8, 0, 0))
+    de.created_editor.chk_weekdays.setChecked(False)
+    de.created_editor.set_mode(TrackMode.FIXED)
+    de.created_editor.dt_fixed.setDateTime(QDateTime(2022, 6, 1, 12, 0, 0))
+    de.created_editor.chk_jitter.setChecked(True)
+    de.created_editor.spin_jitter_val.setValue(20)
+
+    de.set_active_track(1)
+    de.modified_editor.set_mode(TrackMode.RELATIVE_LAG)
+    de.modified_editor.spin_lag_min.setValue(12)
+    de.modified_editor.chk_lag_weekdays.setChecked(True)
+
+    rp.radio_in_place.setChecked(True)
+    rp.edit_watch_year.setText("2022")
+    rp.chk_enforce_order.setChecked(False)
+    rp.advanced_section.set_expanded(True)
+
+    # Quick reset on time rules header: resets both tracks & hidden params, preserves output/advanced/files/override
+    rp.btn_reset_rules.click()
+    assert de.active_track() == 0
+    assert de.created_editor.current_mode() == TrackMode.PARTIAL_REPLACE
+    assert de.modified_editor.current_mode() == TrackMode.FOLLOW_CREATED
+    assert de.created_editor.dt_rand_start.dateTime() == QDateTime(2024, 1, 2, 9, 0, 0)
+    assert de.created_editor.chk_weekdays.isChecked() is True
+    assert de.created_editor.chk_jitter.isChecked() is False
+    assert de.created_editor.spin_jitter_val.value() == 5
+    assert de.created_editor.dt_fixed.dateTime() == QDateTime(2024, 5, 20, 10, 0, 0)
+    assert de.modified_editor.spin_lag_min.value() == 5
+    assert de.modified_editor.chk_lag_weekdays.isChecked() is False
+    assert win.drop_table.plan_items[0].computed_target.created.year == 2024
+    assert win.lbl_batch_status.text() == "已恢复默认时间规则。"
+    assert rp.radio_in_place.isChecked() is True
+    assert rp.edit_watch_year.text() == "2022"
+    assert rp.chk_enforce_order.isChecked() is False
+    assert len(win.drop_table.plan_items) == 1
+    assert win.drop_table.plan_items[0].manual_override == manual_ts
+
+    # Reset current page (Batch): resets output/advanced too, still keeps file list & manual override
+    win.reset_current_page()
+    assert rp.radio_out_dir.isChecked() is True
+    assert rp.edit_out_dir.text() == str(f.parent / "输出_已修改时间")
+    assert rp.edit_watch_year.text() == "2023"
+    assert rp.chk_enforce_order.isChecked() is True
+    assert rp.advanced_section.is_expanded() is False
+    assert len(win.drop_table.plan_items) == 1
+    assert win.drop_table.plan_items[0].manual_override == manual_ts
+
+    # 2. Copy page: customize & reset current page
+    win.nav_group.button(1).setChecked(True)
+    win._on_nav_clicked(1)
+    ct = win.page_copy
+    ct.src_list.add_paths([f])
+    ct._on_paths_added([f])
+    ct.dual_editor.created_editor.set_mode(TrackMode.FIXED)
+    ct.edit_dst.setText(str(tmp_path / "custom_copy"))
+    ct.chk_preserve.setChecked(False)
+    ct.chk_sync_meta.setChecked(False)
+    ct.advanced_section.set_expanded(True)
+
+    win.reset_current_page()
+    assert ct.build_options().is_pure_exact is True
+    assert ct.edit_dst.text() == str(f.parent / "复制_保时间输出")
+    assert ct.chk_preserve.isChecked() is True
+    assert ct.chk_sync_meta.isChecked() is True
+    assert ct.advanced_section.is_expanded() is False
+    assert len(ct.src_list.get_paths()) == 1
+
+    # 3. Archive page: quick archive-time reset & reset current page (preserving pack_list & 7z path)
+    win.nav_group.button(2).setChecked(True)
+    win._on_nav_clicked(2)
+    at = win.page_archive
+    at.pack_list.add_paths([f])
+    at._on_pack_paths_added([f])
+    fake_7z = tmp_path / "7z.exe"
+    fake_7z.write_text("", encoding="utf-8")
+    at._seven_zip_exe = fake_7z
+    at._refresh_7z_ui()
+    idx_7z = at.combo_fmt.findData("7z")
+    assert idx_7z >= 0
+    at.combo_fmt.setCurrentIndex(idx_7z)
+
+    at.chk_sync_arc_time.setChecked(False)
+    at.combo_arc_c_mode.setCurrentIndex(1)
+    at.arc_track_group.button(1).click()
+    at.combo_arc_m_mode.setCurrentIndex(2)
+    at.edit_pack_out.setText(str(tmp_path / "custom.7z"))
+
+    at.btn_arc_reset.click()
+    assert at.chk_sync_arc_time.isChecked() is True
+    assert at._arc_custom_box.isHidden() is True
+    assert at.combo_arc_c_mode.currentIndex() == 0
+    assert at.combo_arc_m_mode.currentIndex() == 0
+    assert at.arc_track_stack.currentIndex() == 0
+    assert at.combo_fmt.currentIndex() == idx_7z
+    assert at.edit_pack_out.text() == str(tmp_path / "custom.7z")
+
+    at.chk_sync_arc_time.setChecked(False)
+    at.edit_ext_src.setText(str(tmp_path / "demo.zip"))
+    at.edit_ext_dst.setText(str(tmp_path / "custom_ext"))
+    win.reset_current_page()
+    assert at.combo_fmt.currentIndex() == 0
+    assert at.chk_sync_arc_time.isChecked() is True
+    assert at.edit_pack_out.text() == str(f.parent / "保时间压缩包.zip")
+    assert at.edit_ext_dst.text() == str(tmp_path / "demo_已还原时间")
+    assert len(at.pack_list.get_paths()) == 1
+    assert at._seven_zip_exe == fake_7z
+
+    # 4. Backup page: current-page reset disabled, reset-all enabled
+    win.nav_group.button(3).setChecked(True)
+    win._on_nav_clicked(3)
+    win._sync_reset_menu_state()
+    assert win.act_reset_current.isEnabled() is False
+    assert win.act_reset_all.isEnabled() is True
+
+    # 5. Reset all pages: No cancels, Yes resets all 3 pages while keeping file lists
+    rp.radio_in_place.setChecked(True)
+    ct.chk_preserve.setChecked(False)
+    at.chk_sync_arc_time.setChecked(False)
+
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No)
+    )
+    win.reset_all_pages(confirm=True)
+    assert rp.radio_in_place.isChecked() is True
+    assert ct.chk_preserve.isChecked() is False
+    assert at.chk_sync_arc_time.isChecked() is False
+
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+    )
+    win.reset_all_pages(confirm=True)
+    assert rp.radio_out_dir.isChecked() is True
+    assert ct.chk_preserve.isChecked() is True
+    assert at.chk_sync_arc_time.isChecked() is True
+    assert len(win.drop_table.plan_items) == 1
+    assert len(ct.src_list.get_paths()) == 1
+    assert len(at.pack_list.get_paths()) == 1
 
     win.close()

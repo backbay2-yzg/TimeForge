@@ -8,7 +8,16 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QEvent, QPointF, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QDragEnterEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -130,9 +139,14 @@ class DropTableWidget(QTableWidget):
         self.row_results: dict[str, ProcessResult] = {}
         self._suppress_item_changed = False
         self._last_watch_year = "2023"
+        self._filter_keyword = ""
+        self._filter_mode = "all"  # "all" | "warn" | "failed"
+        self._sort_col = -1
+        self._sort_order = Qt.SortOrder.AscendingOrder
 
         self.check_header = CheckableHeaderView(Qt.Orientation.Horizontal, self)
         self.check_header.checkToggled.connect(self.select_all)
+        self.check_header.sectionClicked.connect(self._on_header_clicked)
         self.setHorizontalHeader(self.check_header)
         self.setItemDelegateForColumn(self.COL_CHECK, _CheckboxDelegate(self))
 
@@ -154,16 +168,20 @@ class DropTableWidget(QTableWidget):
         self.setWordWrap(False)
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(44)
+        row_h = max(44, self.fontMetrics().lineSpacing() * 2 + 12)
+        self.verticalHeader().setDefaultSectionSize(row_h)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
         self.check_header.setMinimumSectionSize(36)
         self.check_header.setSectionResizeMode(self.COL_CHECK, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(self.COL_CHECK, 36)
         self.check_header.setSectionResizeMode(self.COL_NAME, QHeaderView.ResizeMode.Stretch)
-        self.check_header.setSectionResizeMode(self.COL_ORIG, QHeaderView.ResizeMode.ResizeToContents)
-        self.check_header.setSectionResizeMode(self.COL_TARGET, QHeaderView.ResizeMode.ResizeToContents)
-        self.check_header.setSectionResizeMode(self.COL_STATUS, QHeaderView.ResizeMode.ResizeToContents)
+        self.check_header.setSectionResizeMode(self.COL_ORIG, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(self.COL_ORIG, 176)
+        self.check_header.setSectionResizeMode(self.COL_TARGET, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(self.COL_TARGET, 176)
+        self.check_header.setSectionResizeMode(self.COL_STATUS, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(self.COL_STATUS, 112)
 
         self.empty_overlay = EmptyStateOverlay(
             self.viewport(),
@@ -239,6 +257,7 @@ class DropTableWidget(QTableWidget):
         wy = self._last_watch_year
 
         self._suppress_item_changed = True
+        self.setUpdatesEnabled(False)
         try:
             self.setRowCount(len(self.plan_items))
             for row, item in enumerate(self.plan_items):
@@ -251,6 +270,7 @@ class DropTableWidget(QTableWidget):
                     | Qt.ItemFlag.ItemIsSelectable
                 )
                 chk.setCheckState(Qt.CheckState.Checked if item.selected else Qt.CheckState.Unchecked)
+                chk.setData(Qt.ItemDataRole.UserRole, row)
                 self.setItem(row, self.COL_CHECK, chk)
 
                 short_fmt = _short_format_label(insp.detected_format)
@@ -276,6 +296,11 @@ class DropTableWidget(QTableWidget):
                     if item.manual_override is not None:
                         tgt_item.setForeground(QColor("#1D4ED8"))
                         tgt_item.setToolTip("已手动指定目标时间（双击行微调，右键可清除覆盖）")
+                    elif eff.created > eff.modified:
+                        tgt_item.setForeground(QColor("#B45309"))
+                        tgt_item.setToolTip(
+                            "注意：当前创建时间晚于修改时间（已关闭先后约束，双击行可微调）"
+                        )
                     else:
                         tgt_item.setToolTip("按当前规则计算的目标时间（双击行可单独微调）")
                 else:
@@ -323,9 +348,124 @@ class DropTableWidget(QTableWidget):
                 self.setItem(row, self.COL_STATUS, st_item)
         finally:
             self._suppress_item_changed = False
+            self.setUpdatesEnabled(True)
 
+        self._apply_row_filter()
         self._sync_header_check_state()
         self.empty_overlay.set_empty(len(self.plan_items) == 0)
+
+    def _on_header_clicked(self, logical_index: int) -> None:
+        if logical_index <= self.COL_CHECK or not self.plan_items:
+            return
+        if self._sort_col == logical_index:
+            self._sort_order = (
+                Qt.SortOrder.DescendingOrder
+                if self._sort_order == Qt.SortOrder.AscendingOrder
+                else Qt.SortOrder.AscendingOrder
+            )
+        else:
+            self._sort_col = logical_index
+            self._sort_order = Qt.SortOrder.AscendingOrder
+        self.check_header.setSortIndicatorShown(True)
+        self.check_header.setSortIndicator(self._sort_col, self._sort_order)
+        self._sort_plan_items()
+        self.refresh_rows()
+
+    def _sort_plan_items(self) -> None:
+        reverse = self._sort_order == Qt.SortOrder.DescendingOrder
+        if self._sort_col == self.COL_NAME:
+            self.plan_items.sort(
+                key=lambda it: (it.inspection.path.name.lower(), str(it.inspection.path).lower()),
+                reverse=reverse,
+            )
+        elif self._sort_col == self.COL_ORIG:
+            self.plan_items.sort(
+                key=lambda it: (it.inspection.fs_times.created, it.inspection.fs_times.modified),
+                reverse=reverse,
+            )
+        elif self._sort_col == self.COL_TARGET:
+            self.plan_items.sort(
+                key=lambda it: (
+                    (it.effective_target.created, it.effective_target.modified)
+                    if it.effective_target is not None
+                    else (it.inspection.fs_times.created, it.inspection.fs_times.modified)
+                ),
+                reverse=reverse,
+            )
+        elif self._sort_col == self.COL_STATUS:
+            def _status_rank(it: FilePlanItem) -> tuple[int, str]:
+                res = self.row_results.get(os.path.normcase(str(it.inspection.path)))
+                if res is not None:
+                    if not res.success:
+                        return (0, res.message)
+                    if res.post_inspection and res.post_inspection.has_warnings:
+                        return (1, "")
+                    return (3, "")
+                if it.inspection.error:
+                    return (0, it.inspection.error)
+                if it.inspection.has_warnings:
+                    return (1, "")
+                return (2, "")
+
+            self.plan_items.sort(key=_status_rank, reverse=reverse)
+
+    def _row_matches_filter(self, item: FilePlanItem) -> bool:
+        kw = self._filter_keyword
+        if kw:
+            path_str = str(item.inspection.path).lower()
+            if kw not in path_str:
+                return False
+        mode = self._filter_mode
+        if mode == "all":
+            return True
+        res = self.row_results.get(os.path.normcase(str(item.inspection.path)))
+        if mode == "failed":
+            return (res is not None and not res.success) or bool(item.inspection.error)
+        if mode == "warn":
+            if res is not None and res.post_inspection is not None:
+                return bool(res.post_inspection.has_warnings)
+            return bool(item.inspection.has_warnings)
+        return True
+
+    def _apply_row_filter(self) -> None:
+        for row, item in enumerate(self.plan_items):
+            if row < self.rowCount():
+                self.setRowHidden(row, not self._row_matches_filter(item))
+
+    def set_filter(self, keyword: Optional[str] = None, mode: Optional[str] = None) -> None:
+        """Filter displayed rows by path substring and/or status mode ('all'|'warn'|'failed')."""
+        if keyword is not None:
+            self._filter_keyword = keyword.strip().lower()
+        if mode is not None:
+            self._filter_mode = mode
+        self._apply_row_filter()
+
+    def visible_row_count(self) -> int:
+        return sum(1 for r in range(self.rowCount()) if not self.isRowHidden(r))
+
+    def selected_plan_rows(self) -> list[int]:
+        rows = sorted({idx.row() for idx in self.selectionModel().selectedRows()}) if self.selectionModel() else []
+        return [r for r in rows if 0 <= r < len(self.plan_items) and not self.isRowHidden(r)]
+
+    def remove_rows(self, rows: list[int]) -> int:
+        valid = sorted({r for r in rows if 0 <= r < len(self.plan_items)}, reverse=True)
+        if not valid:
+            return 0
+        for r in valid:
+            removed = self.plan_items.pop(r)
+            self.row_results.pop(os.path.normcase(str(removed.inspection.path)), None)
+        self.refresh_rows()
+        self.selectionChangedCustom.emit()
+        return len(valid)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            rows = self.selected_plan_rows()
+            if rows:
+                self.remove_rows(rows)
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def _on_item_changed(self, table_item: QTableWidgetItem) -> None:
         if self._suppress_item_changed:
@@ -359,7 +499,13 @@ class DropTableWidget(QTableWidget):
             act_clear_ov = menu.addAction("清除手动覆盖（恢复规则计算）")
         menu.addSeparator()
         act_reveal = menu.addAction("在资源管理器中定位")
-        act_remove = menu.addAction("从列表移除")
+        sel_rows = self.selected_plan_rows()
+        if row not in sel_rows:
+            sel_rows = [row]
+        remove_label = (
+            f"移除选中的 {len(sel_rows)} 项" if len(sel_rows) > 1 else "从列表移除"
+        )
+        act_remove = menu.addAction(remove_label)
 
         chosen = menu.exec(self.viewport().mapToGlobal(pos))
         if chosen is None:
@@ -372,18 +518,35 @@ class DropTableWidget(QTableWidget):
             self.clearOverrideRequested.emit(row)
         elif chosen == act_reveal:
             try:
-                subprocess.Popen(["explorer", "/select,", str(item.inspection.path)])
+                norm_p = os.path.normpath(str(item.inspection.path)).replace('"', "")
+                if os.path.exists(norm_p):
+                    subprocess.Popen(f'explorer.exe /select,"{norm_p}"')
+                elif os.path.isdir(os.path.dirname(norm_p)):
+                    os.startfile(os.path.dirname(norm_p))  # type: ignore[attr-defined]
             except Exception:
                 pass
         elif chosen == act_remove:
-            self.plan_items.pop(row)
-            self.refresh_rows()
-            self.selectionChangedCustom.emit()
+            self.remove_rows(sel_rows)
 
     def select_all(self, checked: bool) -> None:
-        for it in self.plan_items:
-            it.selected = checked
-        self.refresh_rows()
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        self._suppress_item_changed = True
+        self.setUpdatesEnabled(False)
+        try:
+            if self.rowCount() != len(self.plan_items):
+                for it in self.plan_items:
+                    it.selected = checked
+                self.refresh_rows()
+            else:
+                for row, it in enumerate(self.plan_items):
+                    it.selected = checked
+                    chk_item = self.item(row, self.COL_CHECK)
+                    if chk_item is not None:
+                        chk_item.setCheckState(state)
+        finally:
+            self._suppress_item_changed = False
+            self.setUpdatesEnabled(True)
+        self._sync_header_check_state()
         self.selectionChangedCustom.emit()
 
     def clear_all(self) -> None:

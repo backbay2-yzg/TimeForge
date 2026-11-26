@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TimeForge 使用指南 — 文件时间全链路修改与防还原工具</title>
-  <meta name="description" content="TimeForge 新手图文教程：Windows 文件时间全链路修改（NTFS、Office、PDF、EXIF、音视频）、保时间复制、NTFS 0x000a 保时间 ZIP 打包解压与备份一键还原。" />
+  <title>TimeForge v1.0.0 使用指南 — 文件时间全链路修改与防还原工具</title>
+  <meta name="description" content="TimeForge v1.0.0 新手图文教程：Windows 文件时间全链路修改（NTFS、Office、PDF、EXIF、音视频）、双轨规则与预设、数字签名保护、保时间复制、NTFS 0x000a 保时间 ZIP 与 SHA-256 备份还原。" />
   <style>
     :root {
       --bg: #F8FAFC;
@@ -268,7 +268,7 @@
       border-radius: 8px;
       padding: 14px;
     }
-    .mini-box strong {
+    .mini-box > strong {
       display: block;
       color: var(--text);
       margin-bottom: 4px;
@@ -277,6 +277,9 @@
     .mini-box span {
       font-size: 13px;
       color: var(--text-muted);
+    }
+    .mini-box span strong {
+      color: var(--text);
     }
 
     /* Steps Grid */
@@ -579,6 +582,17 @@
         display: none;
       }
     }
+
+    @media (max-width: 640px) {
+      .table-wrap th {
+        white-space: normal;
+      }
+      .table-wrap td,
+      .table-wrap code {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+    }
   </style>
 </head>
 <body>
@@ -586,18 +600,18 @@
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-badge">T</span>
-        <span>TimeForge 使用指南</span>
+        <span>TimeForge v1.0.0 使用指南</span>
       </div>
       <nav class="nav-links">
+        <a href="#download">直接下载</a>
         <a href="#quickstart">3 步上手</a>
         <a href="#batch">批量修改</a>
         <a href="#copy">保时间复制</a>
         <a href="#archive">压缩解压</a>
         <a href="#backup">备份还原</a>
-        <a href="#install">安装打包</a>
         <a href="#faq">常见问题</a>
       </nav>
-      <a class="btn btn-primary" href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">GitHub 源码</a>
+      <a class="btn btn-primary" href="https://github.com/backbay2-yzg/TimeForge/releases/latest" target="_blank" rel="noopener">下载 v1.0.0</a>
     </div>
   </header>
 
@@ -605,43 +619,64 @@
     <aside class="toc">
       <div class="toc-title">文档目录</div>
       <ul>
+        <li><a href="#download">普通用户直接下载</a></li>
         <li><a href="#why">为什么普通工具不够用</a></li>
         <li><a href="#quickstart">小白 3 步快速上手</a></li>
         <li><a href="#batch">1. 批量修改与检测</a></li>
         <li><a class="toc-sub" href="#batch-detail">逐层检测与单独微调</a></li>
-        <li><a class="toc-sub" href="#batch-rules">4 种规则与高级选项</a></li>
+        <li><a class="toc-sub" href="#batch-rules">双轨规则、预设与高级选项</a></li>
         <li><a href="#copy">2. 保时间复制</a></li>
         <li><a href="#archive">3. 压缩 / 解压保时间</a></li>
-        <li><a href="#backup">4. 备份与一键还原</a></li>
-        <li><a href="#formats">支持的文件格式</a></li>
-        <li><a href="#install">安装运行与打包 EXE</a></li>
+        <li><a href="#backup">4. 备份管理与 SHA-256 还原</a></li>
+        <li><a href="#formats">支持格式与数字签名保护</a></li>
         <li><a href="#faq">新手常见问题</a></li>
+        <li><a href="#install">开发者源码构建与测试</a></li>
+        <li><a href="#licenses">第三方组件与开源许可</a></li>
       </ul>
     </aside>
 
     <main>
       <!-- Hero -->
       <section class="card hero" id="top">
-        <span class="hero-tag">Windows 桌面工具 · 全链路时间防残留</span>
+        <span class="hero-tag">TimeForge v1.0.0 · GPL-3.0 开源 · &lt; 1 秒极速启动</span>
         <h1>TimeForge — 小白也能三步上手的文件时间修改工具</h1>
         <p>
-          不仅能改 Windows 资源管理器看到的「创建时间 / 修改时间 / 访问时间」，还能深入同步 Word / Excel / PPT / WPS、PDF、图片 EXIF/XMP、音视频与 ZIP 内部隐藏的时间属性，并提供<strong>保时间复制</strong>、<strong>NTFS <code>0x000a</code> 保时间压缩包</strong>以及<strong>原地修改自动备份还原</strong>。
+          不仅能改 Windows 资源管理器看到的「创建时间 / 修改时间 / 访问时间」，还能深入同步 Word / Excel / PPT / WPS、PDF、图片 EXIF/XMP、音视频与 ZIP 内部隐藏的时间属性，并提供<strong>双轨独立规则与预设</strong>、<strong>数字签名保护</strong>、<strong>保时间复制</strong>、<strong>NTFS <code>0x000a</code> 保时间压缩包</strong>以及<strong>SHA-256 校验自动备份还原</strong>。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="#quickstart">3 步快速上手</a>
-          <a class="btn" href="#install">源码运行 / 打包 EXE</a>
+          <a class="btn btn-primary" href="https://github.com/backbay2-yzg/TimeForge/releases/latest" target="_blank" rel="noopener">下载 Windows 正式版（免装 Python）</a>
+          <a class="btn" href="#quickstart">3 步快速上手</a>
           <a class="btn" href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">查看 GitHub 仓库</a>
         </div>
         <figure>
           <img src="images/01-batch-home.png" alt="TimeForge 批量修改主页界面" />
-          <figcaption>TimeForge 主界面：左侧实时预览与旧年份残留检测，右侧简洁设置规则与输出方式（点击图片可放大）</figcaption>
+          <figcaption>TimeForge 主界面：左侧实时预览、状态筛选与旧年份残留检测，右侧双轨规则、预设与输出设置（点击图片可放大）</figcaption>
         </figure>
+      </section>
+
+      <!-- Download -->
+      <section class="card" id="download">
+        <h2>零、普通用户直接下载（双击即用，无需 Python）</h2>
+        <p>前往 <a href="https://github.com/backbay2-yzg/TimeForge/releases/latest" target="_blank" rel="noopener">GitHub Releases 最新版页面</a>，按需选择以下任一 Windows 10 / 11（64 位）安装包，均附带 <code>SHA256SUMS.txt</code> 文件校验：</p>
+        <div class="pill-grid">
+          <div class="mini-box">
+            <strong>1. 免安装便携版（推荐 · ~35 MB）</strong>
+            <span>下载 <code>TimeForge-1.0.0-win64-portable.zip</code>，解压后双击 <code>TimeForge\TimeForge.exe</code> 即开即用。采用精简 <code>--onedir</code> 架构，启动耗时 <strong>&lt; 1 秒</strong>，无单文件临时解压卡顿。</span>
+          </div>
+          <div class="mini-box">
+            <strong>2. 标准安装版（~30 MB）</strong>
+            <span>下载 <code>TimeForge-1.0.0-win64-setup.exe</code>，支持免管理员权限当前用户安装（或按需选择系统级安装），自动生成开始菜单快捷方式与可选桌面图标。</span>
+          </div>
+        </div>
+        <div class="callout callout-info">
+          <strong>v1.0.0 生产特性亮点：</strong>实测打包启动提速 4~8 倍（&lt; 1 秒）、支持随时<strong>取消任务</strong>、结果<strong>失败筛选与一键重试</strong>、<strong>CSV 处理报告导出</strong>、快捷键与窗口/路径偏好自动记忆，并通过 <strong>63 项</strong> 自动化单元测试、安全回归与真实多线程 E2E 校验。
+        </div>
       </section>
 
       <!-- Why -->
       <section class="card" id="why">
         <h2>一、1 分钟看懂：为什么普通改时间工具不够用？</h2>
-        <p>很多工具只改表面时间，用起来经常“翻车”。TimeForge 把下面 4 个坑一次性解决：</p>
+        <p>很多工具只改表面时间，甚至直接覆写原文件导致签章失效或文件损坏。TimeForge 把下面 5 个痛点一次性解决：</p>
         <div class="pill-grid">
           <div class="mini-box">
             <strong>1. 改外不改内</strong>
@@ -657,7 +692,11 @@
           </div>
           <div class="mini-box">
             <strong>4. 批量时间太整齐</strong>
-            <span>几十个文件精确到同一秒太假。高级选项支持随机抖动、按序步进、工作日时段随机、防撞秒与文件夹自然错开。</span>
+            <span>几十个文件精确到同一秒太假。支持双轨独立规则、内置/自定义预设、随机抖动、顺序步进、防撞秒与文件夹自然错开。</span>
+          </div>
+          <div class="mini-box">
+            <strong>5. 怕改坏文件或签名</strong>
+            <span>全格式采用同目录临时文件<strong>原位原子写入</strong>；自动识别并拒绝破坏带数字签名的电子发票/合同 PDF 与签名 Office 文档。</span>
           </div>
         </div>
       </section>
@@ -670,17 +709,17 @@
           <div class="step-card">
             <div class="step-num">1</div>
             <h4>拖入文件或文件夹</h4>
-            <p>把文件或整个文件夹拖到左侧列表，软件自动扫描外层与内部隐藏时间，标出 <span class="badge badge-warn">含 2023</span> 的项。</p>
+            <p>把文件或整个文件夹拖到左侧列表（或按 <code>Ctrl+O</code>），自动扫描外层与内部隐藏时间，标出 <span class="badge badge-warn">含 2023</span> 的项。</p>
           </div>
           <div class="step-card">
             <div class="step-num">2</div>
-            <h4>确认右侧规则与预览</h4>
-            <p>默认就是「局部替换 → 仅改年份 → 2024」，左侧表格会实时显示改完后的目标时间。</p>
+            <h4>选预设或微调双轨规则</h4>
+            <p>可直接套用预设或分别设置「创建时间 / 修改时间」双轨规则，左侧表格实时预览改完后的目标时间。</p>
           </div>
           <div class="step-card">
             <div class="step-num">3</div>
             <h4>点「开始修改」</h4>
-            <p>默认输出到旁边的 <code>输出_已修改时间</code> 新目录，原文件安全无损；完成后还可一键打包成保时间 ZIP。</p>
+            <p>默认输出到旁边的 <code>输出_已修改时间</code> 新目录，原文件安全无损；支持运行中取消、一键打开输出目录、导出 CSV 报告或打包保时间 ZIP。</p>
           </div>
         </div>
         <div class="callout callout-info">
@@ -691,9 +730,10 @@
       <!-- Module 1: Batch -->
       <section class="card" id="batch">
         <h2>三、功能详解 1：批量修改与检测</h2>
-        <p>软件打开后默认就在「批量修改」页，左边看文件与检测结果，右边调规则。</p>
+        <p>软件打开后默认就在「批量修改」页，左边看文件与检测结果，右边调预设与双轨规则。</p>
         <ul>
-          <li><strong>一键全选 / 反选</strong>：点击表头左上角的蓝色小方框即可全选或取消全选；也可以单独勾选某几行。</li>
+          <li><strong>一键全选 / 状态筛选 / 重试 / 导出</strong>：点击表头左上角复选框可全选或反选；支持按全部/警告/失败快速筛选，失败项可<strong>一键重试</strong>，并可导出 <strong>CSV 处理报告</strong> 留档核验。</li>
+          <li><strong>运行中随时取消与快捷键</strong>：大批量处理支持中途安全取消；支持 <code>Ctrl+O</code> 添加文件、<code>F5</code> 重新检测、<code>Ctrl+Enter</code> 开始修改，并自动记忆上次路径与窗口布局。</li>
           <li><strong>状态列一目了然</strong>：<span class="badge badge-warn">含 2023 (4)</span> 表示在该文件外层或内部发现了 4 处旧年份痕迹；<span class="badge badge-ok">正常</span> 表示未检测到旧年份残留。</li>
         </ul>
 
@@ -711,12 +751,13 @@
           <figcaption>双击文件行即可针对单个文件微调目标时间，或随时点击「恢复规则计算」</figcaption>
         </figure>
 
-        <h3 id="batch-rules">右侧 4 种时间规则与「高级选项」</h3>
+        <h3 id="batch-rules">右侧双轨独立规则、预设与「高级选项」</h3>
+        <p>v1.0.0 支持对<strong>「创建时间」</strong>与<strong>「修改时间」</strong>分别设定规则，并提供<strong>内置 4 套高频预设 + 自定义预设保存</strong>（自动保存至本地 <code>%LOCALAPPDATA%\TimeForge\presets.json</code>）：</p>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>模式</th>
+                <th>轨道模式</th>
                 <th>适用场景</th>
                 <th>操作说明</th>
               </tr>
@@ -725,7 +766,7 @@
               <tr>
                 <td><strong>局部替换</strong>（默认）</td>
                 <td>只改年份/年月/日期，保留原来的时分秒</td>
-                <td>支持 5 档精度：<code>仅改年份</code>、<code>改年月</code>、<code>改年月日</code>、<code>改年月日时</code>、<code>改年月日时分</code>，2 月 29 日与月末日期自动顺延</td>
+                <td>支持 5 档精度：<code>仅改年份</code>、<code>改年月</code>、<code>改年月日</code>、<code>改年月日时</code>、<code>改年月日时分</code>，跨年/闰日自动顺延并保持合理时间差</td>
               </tr>
               <tr>
                 <td><strong>时间平移</strong></td>
@@ -735,12 +776,17 @@
               <tr>
                 <td><strong>固定时间</strong></td>
                 <td>统一改成完全一样的指定时刻</td>
-                <td>分别填写目标创建时间、修改时间和访问时间</td>
+                <td>分别为创建时间与修改时间指定固定日期时刻</td>
               </tr>
               <tr>
                 <td><strong>区间随机</strong></td>
                 <td>在指定日期段内随机生成逼真办公时间</td>
-                <td>可限制「仅限工作日」和「工作时段（如 09:00 至 18:00）」，点右上角「重新随机」可随时刷新</td>
+                <td>可限制「仅限工作日」和「工作时段（如 09:00 至 18:00）」，点「重新随机」可随时刷新</td>
+              </tr>
+              <tr>
+                <td><strong>跟随创建 + 编辑耗时</strong></td>
+                <td>让修改时间自然晚于创建时间一段时间</td>
+                <td>修改时间轨支持自动在创建时间基础上增加指定区间（如 5~45 分钟）的合理编辑耗时</td>
               </tr>
             </tbody>
           </table>
@@ -751,8 +797,8 @@
           <figcaption>点击「高级选项」展开防雷同分散（随机抖动/顺序递增/防撞秒）、基准对齐与深度防残留清理开关</figcaption>
         </figure>
         <ul>
-          <li><strong>防雷同分散</strong>：支持随机抖动（±秒/分/时/天）、按文件名或原时间顺序步进递增、创=改时自动补充合理编辑耗时、自动防撞秒，以及文件夹创建时间比内部最早文件早 5~60 秒的自然错开。</li>
-          <li><strong>深度防残留</strong>：默认开启重写 Office 内部 ZIP 条目时间、清理 PDF 增量修订与 XMP 历史轨迹、同步目录时间；如文档正文有批注或修订日期，界面会弹窗条提示你按需勾选平移。</li>
+          <li><strong>防雷同分散</strong>：支持随机抖动（±秒/分/时/天）、按文件名或原时间顺序步进递增、创=改时自动补充合理编辑耗时、自动防撞秒，以及文件夹创建时间比内部最早文件早 5~60 秒的自然错开（且不误伤同目录未选中文件）。</li>
+          <li><strong>深度防残留</strong>：默认开启重写 Office 内部 ZIP 条目时间、清理 PDF 增量修订与 XMP 历史轨迹、同步目录时间；如文档正文有批注或修订日期，界面会弹窗条提示按需勾选平移。</li>
         </ul>
       </section>
 
@@ -762,12 +808,12 @@
         <p>当你需要把文件或整个目录树复制到别处，但又不想让 Windows 把新副本的「创建时间」重置成今天时，切换到顶部 <strong>「保时间复制」</strong>。</p>
         <figure>
           <img src="images/05-copy-preserve.png" alt="保时间复制界面" />
-          <figcaption>保时间复制支持「原样保留」「偏移微调」「顺序递增」「区间随机」，复制后自动校验时间</figcaption>
+          <figcaption>保时间复制支持原样保留与双轨规则微调，支持运行中取消与复制后自动时间校验</figcaption>
         </figure>
         <ol>
-          <li>拖入要复制的文件或文件夹，上方来源条和主表会立即列出所有文件与各级目录。</li>
-          <li>选择模式：想要 1:1 完美克隆选<strong>「原样保留」</strong>；想边复制边调整时间可选<strong>「偏移微调 / 顺序递增 / 区间随机」</strong>。</li>
-          <li>确认目标路径并点击<strong>「开始复制」</strong>，完成后可直接点「将结果打包为保时间 ZIP」。</li>
+          <li>拖入要复制的文件或文件夹，上方来源条和主表会立即列出所有文件与各级目录（自动防护将目录复制到自身内部）。</li>
+          <li>选择模式：想要 1:1 完美克隆选<strong>「原样保留」</strong>；想边复制边调整时间可启用双轨规则与分散策略。</li>
+          <li>确认目标路径并点击<strong>「开始复制」</strong>，完成后可直接「打开输出目录」或「将结果打包为保时间 ZIP」。</li>
         </ol>
       </section>
 
@@ -777,132 +823,105 @@
         <div class="callout callout-warn">
           <strong>非常重要：</strong>普通压缩工具只记修改时间，微信/QQ/网盘直接传文件更是会把「创建时间」重置为对方接收当天。需要发给别人且保留创建时间时，务必在这里打包为保时间 ZIP！
         </div>
-        <figure>
+        <figure class="figure-compact">
           <img src="images/06-archive-pack.png" alt="保时间压缩打包子页" />
           <figcaption>「压缩打包」：原生写入 NTFS 0x000a + 0x5455 时间头，默认同步压缩包自身时间为内部最新时间</figcaption>
         </figure>
-        <figure>
+        <figure class="figure-compact">
           <img src="images/07-archive-extract.png" alt="保时间解压还原子页" />
           <figcaption>「解压还原」：逐项还原文件夹与文件的创建时间、修改时间，并给出绿色「已还原」校验状态</figcaption>
         </figure>
         <ul>
           <li><strong>打包</strong>：拖入文件或文件夹，默认选用内置 <code>ZIP（原生保时间）</code> 即可，无需安装额外软件；7-Zip、WinRAR 或本软件的「解压还原」都能完整还原里面的创建时间。</li>
-          <li><strong>7z 可选增强</strong>：如果本机已安装 7-Zip，软件会自动识别（也可点右上角「配置 7z.exe」手动指定），解锁 <code>.7z</code> 格式保创建时间打包与解压。</li>
+          <li><strong>7z 可选增强</strong>：自动检测 Windows 注册表与标准安装目录中的 <code>7z.exe</code>（也可手动指定并持久保存），解锁 <code>.7z</code> 保创建时间打包与解压，支持运行中安全取消。</li>
         </ul>
       </section>
 
       <!-- Module 4: Backup -->
       <section class="card" id="backup">
-        <h2>六、功能详解 4：备份与一键还原</h2>
-        <p>如果你在批量修改时选择了<strong>「原地修改」</strong>并保持勾选<strong>「修改前自动备份」</strong>，软件会在动手改文件之前，把原文件内容、文件属性（含只读）和原本的创建时间/修改时间/访问时间完整备份到本机 <code>%LOCALAPPDATA%\TimeForge\backups</code>。</p>
+        <h2>六、功能详解 4：备份管理与 SHA-256 校验还原</h2>
+        <p>如果你在批量修改时选择了<strong>「原地修改」</strong>并保持勾选<strong>「修改前自动备份」</strong>，软件会在动手改文件之前，把原文件内容、文件属性（含只读/隐藏/系统）、原本的 NTFS 时间以及每份文件的 <strong>SHA-256 校验和</strong> 完整备份到本机 <code>%LOCALAPPDATA%\TimeForge\backups</code>。</p>
         <figure>
           <img src="images/08-backup-restore.png" alt="备份还原界面" />
-          <figcaption>选中一条备份记录后，点击右上角「一键还原」即可恢复原本的文件内容与时间戳</figcaption>
+          <figcaption>查看备份空间占用与文件清单，选中记录点击「一键还原」即可经 SHA-256 校验后原子恢复原件</figcaption>
         </figure>
+        <ul>
+          <li><strong>空间管理与防爆盘</strong>：实时显示备份总占用空间，支持「清理旧备份（仅保留最近 N 份）」与「清理不完整孤儿快照」，备份前自动检查磁盘可用空间。</li>
+          <li><strong>逐文件清单与部分失败提示</strong>：可展开查看单次备份包含的文件明细；还原时如个别文件被占用，会以明确警告列出失败项而不中断其余文件还原。</li>
+        </ul>
       </section>
 
       <!-- Supported Formats -->
       <section class="card" id="formats">
-        <h2>七、支持的文件格式与修改层级</h2>
-        <p>软件通过文件魔数（Magic Bytes）与扩展名双重识别，即使后缀改错了也能准确处理：</p>
+        <h2>七、支持的文件格式、修改层级与安全防护</h2>
+        <p>软件通过文件魔数（Magic Bytes）与扩展名双重识别，所有格式修改均采用<strong>同目录临时文件原子替换</strong>，并自动跳过符号链接/NTFS 联接点：</p>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>文件类别</th>
                 <th>支持格式</th>
-                <th>同步改写与清理的层级</th>
+                <th>同步改写与安全保护层级</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><strong>Office 新版 (OOXML)</strong></td>
                 <td><code>.docx</code> <code>.xlsx</code> <code>.pptx</code> <code>.docm</code> <code>.xlsm</code> <code>.pptm</code> <code>.dotx</code> <code>.xltx</code> <code>.potx</code> 新版 <code>.wps</code> <code>.et</code> <code>.dps</code></td>
-                <td><code>docProps/core.xml</code>、内部 ZIP 全部 XML 条目时间、可选正文批注/修订日期、Win32 NTFS</td>
+                <td><code>docProps/core.xml</code>、内部 ZIP 全部 XML 条目流式重写、可选正文批注/修订日期、<strong>数字签名保护（拒绝破坏签名文档）</strong>、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>Office 旧版 (OLE2)</strong></td>
                 <td><code>.doc</code> <code>.xls</code> <code>.ppt</code> <code>.dot</code> <code>.xlt</code> <code>.pot</code> 旧版 <code>.wps</code> <code>.et</code> <code>.dps</code></td>
-                <td><code>\x05SummaryInformation</code> 复合流 FILETIME（支持 MiniFAT 小流修补）、Win32 NTFS</td>
+                <td><code>\x05SummaryInformation</code> 复合流 FILETIME（支持 MiniFAT 小流原子修补，不误伤 <code>.msi</code>/<code>.msg</code>）、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>PDF 文档</strong></td>
                 <td><code>.pdf</code></td>
-                <td><code>/Info</code> 字典（保留原 Producer/Creator）、XMP 元数据、清理 <code>xmpMM:History</code> 与增量历史段、Win32 NTFS</td>
+                <td><code>/Info</code> 字典（保留原 Producer/Creator）、XMP 元数据、清理 <code>xmpMM:History</code> 与增量历史段、<strong>数字签名保护（拒绝破坏电子发票/合同）</strong>、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>图片（无损）</strong></td>
                 <td><code>.jpg</code> <code>.jpeg</code> <code>.png</code> <code>.webp</code> <code>.tiff</code> <code>.tif</code></td>
-                <td>EXIF（含 GPSDateStamp）、XMP、PNG <code>tIME</code>/文本块、TIFF Tag 306（不重编码图像像素）、Win32 NTFS</td>
+                <td>EXIF（含 <code>OffsetTime*</code> 与 <code>GPSDateStamp</code>）、XMP、WebP 完整 <code>VP8X</code> 标志保留、PNG <code>tIME</code>/<code>tEXt</code>/压缩 <code>iTXt</code>、多页 TIFF 全帧与 ICC 保留、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>音视频媒体</strong></td>
                 <td><code>.mp4</code> <code>.mov</code> <code>.m4a</code> <code>.m4v</code> <code>.3gp</code> <code>.mp3</code> <code>.flac</code> <code>.ogg</code></td>
-                <td>ISO-BMFF <code>mvhd</code>/<code>tkhd</code>/<code>mdhd</code> 原子（v0/v1）、ID3v2、FLAC/Vorbis 标签、Win32 NTFS</td>
+                <td>ISO-BMFF <code>mvhd</code>/<code>tkhd</code>/<code>mdhd</code> 原子（v0/v1）与 UTC <code>©day</code>（排除 HEIC/AVIF）、ID3v2、FLAC/Vorbis 标签、原子写入、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>ZIP 压缩包</strong></td>
                 <td><code>.zip</code></td>
-                <td>重写压缩包内部各条目的 DOS 时间与 NTFS <code>0x000a</code> / <code>0x5455</code> 扩展头、Win32 NTFS</td>
+                <td>流式重写压缩包内部条目 DOS 时间与 NTFS <code>0x000a</code> / <code>0x5455</code> 扩展头（防 Zip Slip 与保留设备名）、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>普通文件 &amp; 目录</strong></td>
                 <td><code>.txt</code> 等任意文件与文件夹</td>
-                <td>Win32 API 精确设置创建/修改/访问时间（自动兼容只读文件；目录自底向上因果错开）</td>
+                <td>Win32 API 精确设置创建/修改/访问时间（兼容只读/隐藏/系统属性并恢复；跳过符号链接/联接点；目录自底向上因果错开）</td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <!-- Install & Build -->
-      <section class="card" id="install">
-        <h2>八、安装运行与打包 EXE 教程</h2>
-        <p><strong>系统要求</strong>：Windows 10 / 11，Python 3.10 及以上版本。</p>
-
-        <h3>1. 源码启动</h3>
-        <div class="code-box">
-          <div class="code-hdr">
-            <span>PowerShell</span>
-            <button class="copy-btn" data-copy="git clone https://github.com/backbay2-yzg/TimeForge.git&#10;cd TimeForge&#10;python -m venv .venv&#10;.\.venv\Scripts\Activate.ps1&#10;pip install -r requirements.txt&#10;python main.py">复制</button>
-          </div>
-          <pre><code>git clone https://github.com/backbay2-yzg/TimeForge.git
-cd TimeForge
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python main.py</code></pre>
-        </div>
-        <p>虚拟环境建好之后，下次也可以直接双击项目里的 <code>run.bat</code> 启动界面。</p>
-
-        <h3>2. 一键打包为独立免安装 TimeForge.exe</h3>
-        <div class="code-box">
-          <div class="code-hdr">
-            <span>PowerShell</span>
-            <button class="copy-btn" data-copy=".\build_exe.ps1">复制</button>
-          </div>
-          <pre><code>.\build_exe.ps1</code></pre>
-        </div>
-        <p>打包完成后会在 <code>dist\TimeForge.exe</code> 生成单文件可执行程序，拷到其他 Windows 电脑无需安装 Python 即可直接双击使用。</p>
-
-        <h3>3. 运行自动化测试与自检</h3>
-        <div class="code-box">
-          <div class="code-hdr">
-            <span>PowerShell</span>
-            <button class="copy-btn" data-copy=".\.venv\Scripts\python.exe -m pytest -q&#10;.\.venv\Scripts\python.exe main.py --smoke-test">复制</button>
-          </div>
-          <pre><code>.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe main.py --smoke-test</code></pre>
-        </div>
-      </section>
-
       <!-- FAQ -->
       <section class="card" id="faq">
-        <h2>九、新手常见问题（FAQ）</h2>
+        <h2>八、新手常见问题（FAQ）</h2>
 
         <details open>
+          <summary>为什么推荐下载约 35 MB 的便携版 ZIP（目录版）而不是旧的单文件 EXE？</summary>
+          <p>旧版单文件 EXE 每次双击都要往系统临时目录解压 140+ MB 文件并触发杀毒扫描，启动耗时高达 3.5~8 秒。v1.0.0 改用精简 <code>--onedir</code> 目录架构并移除约 65 MB 无用组件与全链路懒加载，便携压缩包仅 <strong>~35 MB</strong>（解压约 79 MB），实测启动耗时 <strong>&lt; 1 秒</strong>，且符合 PySide6 LGPLv3 动态链接合规要求。</p>
+        </details>
+
+        <details>
           <summary>为什么我改了文件时间，Word/PDF 打开看属性还是去年的？</summary>
           <p>普通工具只改外层文件系统时间，文档内部还存着 <code>core.xml</code> 或 PDF <code>/Info</code>、XMP 创建日期。用 TimeForge 批量修改会外层与内部元数据一起同步更新，还可以双击状态列核对每一层。</p>
+        </details>
+
+        <details>
+          <summary>为什么某些电子发票或合同 PDF 提示带数字签名并拒绝修改？</summary>
+          <p>直接改写带数字签名的 PDF 或 Office 文档会令签章校验立即失效。TimeForge 主动识别签名标记并保护原件不被破坏；如确需处理，请先导出无签名副本后再修改。</p>
         </details>
 
         <details>
@@ -911,19 +930,60 @@ python main.py</code></pre>
         </details>
 
         <details>
-          <summary>改完提示“仍有旧年份提示（批注/修订日期）”怎么办？</summary>
-          <p>这表示外层和属性栏时间已经修改完成，仅文档正文的批注或修订记录里还有旧日期。如需一并修改，展开右侧<strong>「高级选项」</strong>，勾选<strong>「一并平移 Office 正文批注/修订日期」</strong>后再执行一次即可。</p>
-        </details>
-
-        <details>
-          <summary>一批文件原本时间一模一样，怎么改才显得更真实自然？</summary>
-          <p>展开右侧<strong>「高级选项 → 防雷同分散」</strong>，开启「随机抖动」或「顺序递增」，再勾选「创=改时自动生成耗时」与「自动去重防撞秒」；默认开启的「文件夹自然错开」也会确保目录时间合理早于/晚于内部文件。</p>
-        </details>
-
-        <details>
           <summary>选了「原地修改」不小心改错了能反悔吗？</summary>
-          <p>可以。只要没有取消勾选「修改前自动备份」，打开顶部<strong>「备份还原」</strong>标签，选中对应记录点击<strong>「一键还原」</strong>就能彻底恢复原文件内容与原时间戳。</p>
+          <p>可以。只要没有取消勾选「修改前自动备份」，打开顶部<strong>「备份还原」</strong>标签，选中对应记录点击<strong>「一键还原」</strong>即可经 SHA-256 校验后原子恢复原文件内容、属性与时间戳。</p>
         </details>
+      </section>
+
+      <!-- Developer Build & Test -->
+      <section class="card" id="install">
+        <h2>九、开发者源码运行、测试与打包发布</h2>
+        <p><strong>系统要求</strong>：Windows 10 / 11，Python 3.10 及以上版本（普通用户请直接使用 <a href="#download">上方正式版下载</a>）。</p>
+
+        <h3>1. 源码启动与自动化测试（63 项）</h3>
+        <div class="code-box">
+          <div class="code-hdr">
+            <span>PowerShell</span>
+            <button class="copy-btn" data-copy="git clone https://github.com/backbay2-yzg/TimeForge.git&#10;cd TimeForge&#10;python -m venv .venv&#10;.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt&#10;.\.venv\Scripts\python.exe -m pytest -q&#10;.\.venv\Scripts\python.exe main.py">复制</button>
+          </div>
+          <pre><code>git clone https://github.com/backbay2-yzg/TimeForge.git
+cd TimeForge
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe main.py</code></pre>
+        </div>
+        <p>虚拟环境建好之后，下次也可以直接双击项目里的 <code>run.bat</code> 启动界面。</p>
+
+        <h3>2. 一键打包便携版 ZIP 与 Inno Setup 安装包</h3>
+        <div class="code-box">
+          <div class="code-hdr">
+            <span>PowerShell</span>
+            <button class="copy-btn" data-copy=".\build_exe.ps1&#10;.\build_exe.ps1 -BuildInstaller&#10;.\build_exe.ps1 -OneFile">复制</button>
+          </div>
+          <pre><code># 默认打包：运行全量 pytest -> 精简 --onedir -> 冻结态自检 -> 便携 ZIP 与 SHA256SUMS.txt
+.\build_exe.ps1
+
+# 同步构建 Inno Setup 6 安装包 (dist\TimeForge-1.0.0-win64-setup.exe)
+.\build_exe.ps1 -BuildInstaller
+
+# 可选：按需打包传统单文件 EXE
+.\build_exe.ps1 -OneFile</code></pre>
+        </div>
+      </section>
+
+      <!-- Third-Party Licenses -->
+      <section class="card" id="licenses">
+        <h2>十、开源协议（GPL-3.0）与第三方组件说明</h2>
+        <p>
+          TimeForge 以 <strong>GNU General Public License v3.0（GPL-3.0-or-later）</strong> 开源协议发布，完整条款见 <a href="https://github.com/backbay2-yzg/TimeForge/blob/main/LICENSE" target="_blank" rel="noopener"><code>LICENSE</code></a>，版本变更记录见 <a href="https://github.com/backbay2-yzg/TimeForge/blob/main/CHANGELOG.md" target="_blank" rel="noopener"><code>CHANGELOG.md</code></a>。
+        </p>
+        <p>
+          本工具依赖并分发多项开源软件库，包括 <strong>PySide6 / shiboken6</strong>（LGPL-3.0-only / GPL-3.0-only，默认 <code>--onedir</code> 动态链接布局）、<strong>pikepdf</strong>（MPL-2.0 / QPDF Apache-2.0）、<strong>Pillow</strong>（HPND）、<strong>piexif</strong>（MIT）、<strong>lxml</strong>（BSD-3-Clause）、<strong>olefile</strong>（BSD-2-Clause）、<strong>python-dateutil</strong>（Apache-2.0 / BSD-3-Clause）以及 <strong>mutagen</strong>（GPL-2.0-or-later）。
+        </p>
+        <p>
+          完整版本与第三方许可说明请参阅仓库根目录的 <a href="https://github.com/backbay2-yzg/TimeForge/blob/main/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener"><code>THIRD_PARTY_LICENSES.txt</code></a>（随每次正式发版与 <code>LICENSE</code> 一并打包分发）。
+        </p>
       </section>
     </main>
   </div>
@@ -938,7 +998,7 @@ python main.py</code></pre>
   </div>
 
   <footer>
-    TimeForge · 开源于 <a href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">GitHub</a>
+    TimeForge v1.0.0 · <a href="https://github.com/backbay2-yzg/TimeForge/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0</a> 开源于 <a href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/backbay2-yzg/TimeForge/blob/main/CHANGELOG.md" target="_blank" rel="noopener">更新日志</a> · <a href="https://github.com/backbay2-yzg/TimeForge/blob/main/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">THIRD_PARTY_LICENSES.txt</a>
   </footer>
 
   <script>

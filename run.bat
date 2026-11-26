@@ -5,6 +5,6 @@ if exist ".venv\Scripts\pythonw.exe" (
 ) else if exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" "main.py"
 ) else (
-    echo [错误] 未找到虚拟环境 .venv，请先运行 setup 或使用 dist\TimeForge.exe
+    echo [错误] 未找到虚拟环境 .venv，请先创建虚拟环境并安装依赖，或直接运行 dist\TimeForge\TimeForge.exe
     pause
 )
