@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="favicon.ico" />
   <title>TimeForge v1.0.0 使用指南 — 文件时间全链路修改与防还原工具</title>
   <meta name="description" content="TimeForge v1.0.0 新手图文教程：Windows 文件时间全链路修改（NTFS、Office、PDF、EXIF、音视频）、双轨规则与预设、数字签名保护、保时间复制、NTFS 0x000a 保时间 ZIP 与 SHA-256 备份还原。" />
   <style>
@@ -649,8 +650,8 @@
           <a class="btn" href="https://github.com/backbay2-yzg/TimeForge" target="_blank" rel="noopener">查看 GitHub 仓库</a>
         </div>
         <figure>
-          <img src="images/01-batch-home.png" alt="TimeForge 批量修改主页界面" />
-          <figcaption>TimeForge 主界面：左侧实时预览、状态筛选与旧年份残留检测，右侧双轨规则、预设与输出设置（点击图片可放大）</figcaption>
+          <img src="images/01-batch-home.png?v=1.0.0" alt="TimeForge 批量修改主页界面" />
+          <figcaption>TimeForge v1.0.0 主界面：左侧实时搜索、状态筛选与旧年份残留检测，右侧预设栏、双轨规则与输出设置（点击图片可放大）</figcaption>
         </figure>
       </section>
 
@@ -732,23 +733,23 @@
         <h2>三、功能详解 1：批量修改与检测</h2>
         <p>软件打开后默认就在「批量修改」页，左边看文件与检测结果，右边调预设与双轨规则。</p>
         <ul>
-          <li><strong>一键全选 / 状态筛选 / 重试 / 导出</strong>：点击表头左上角复选框可全选或反选；支持按全部/警告/失败快速筛选，失败项可<strong>一键重试</strong>，并可导出 <strong>CSV 处理报告</strong> 留档核验。</li>
-          <li><strong>运行中随时取消与快捷键</strong>：大批量处理支持中途安全取消；支持 <code>Ctrl+O</code> 添加文件、<code>F5</code> 重新检测、<code>Ctrl+Enter</code> 开始修改，并自动记忆上次路径与窗口布局。</li>
+          <li><strong>一键全选 / 搜索排序 / 失败重试 / 导出</strong>：点击表头左上角复选框可全选或反选；支持文件名实时搜索、列头点击排序、按全部/警告/<code>仅看失败项</code>快速筛选，失败项可<strong>一键重试</strong>，并可导出 <strong>CSV 处理报告</strong> 留档核验。</li>
+          <li><strong>快捷键与运行中随时取消</strong>：支持 <code>Ctrl+O</code> 添加文件、<code>Ctrl+Shift+O</code> 添加文件夹、<code>Ctrl+1~4</code> 切换四大功能页、<code>Ctrl+Enter</code> 开始批量修改、<code>Esc</code> 取消当前任务、<code>Delete</code> 移除表格选中行（支持多选），并自动记忆上次路径与窗口布局。</li>
           <li><strong>状态列一目了然</strong>：<span class="badge badge-warn">含 2023 (4)</span> 表示在该文件外层或内部发现了 4 处旧年份痕迹；<span class="badge badge-ok">正常</span> 表示未检测到旧年份残留。</li>
         </ul>
 
         <h3 id="batch-detail">查看内部隐藏时间 &amp; 单独微调某个文件</h3>
         <ul>
           <li><strong>查看全链路详情</strong>：<strong>双击第 5 列「检测 / 状态」</strong>（或右键 →「查看全链路时间详情」），就能看到 NTFS、Office 元数据、内部 ZIP 条目等每一层的具体时间。</li>
-          <li><strong>单独微调某一行</strong>：<strong>双击该行其他列</strong>（或右键 →「手动微调此文件时间」），可以单独覆盖该文件的创建时间、修改时间与访问时间，优先级高于右侧批量规则。</li>
+          <li><strong>单独微调某一行（含时间倒挂提醒）</strong>：<strong>双击该行其他列</strong>（或右键 →「手动微调此文件时间」），可以单独覆盖该文件的创建时间、修改时间与访问时间；若出现创建晚于修改等时间倒挂会立即提示，支持一键点击<strong>「自动对齐顺序」</strong>或「修改/访问对齐创建时间」快速修正。</li>
         </ul>
         <figure class="figure-compact">
-          <img src="images/03-inspect-detail.png" alt="全链路时间检测详情弹窗" />
+          <img src="images/03-inspect-detail.png?v=1.0.0" alt="全链路时间检测详情弹窗" />
           <figcaption>双击状态列打开「全链路时间检测详情」，逐层排查外部与内部元数据残留</figcaption>
         </figure>
         <figure class="figure-dialog">
-          <img src="images/04-manual-override.png" alt="单文件手动微调时间弹窗" />
-          <figcaption>双击文件行即可针对单个文件微调目标时间，或随时点击「恢复规则计算」</figcaption>
+          <img src="images/04-manual-override.png?v=1.0.0" alt="单文件手动微调时间弹窗" />
+          <figcaption>双击文件行微调目标时间，内置时间倒挂提醒与一键「自动对齐顺序」</figcaption>
         </figure>
 
         <h3 id="batch-rules">右侧双轨独立规则、预设与「高级选项」</h3>
@@ -793,7 +794,7 @@
         </div>
 
         <figure>
-          <img src="images/02-batch-advanced.png" alt="批量修改展开高级选项与区间随机" />
+          <img src="images/02-batch-advanced.png?v=1.0.0" alt="批量修改展开高级选项与区间随机" />
           <figcaption>点击「高级选项」展开防雷同分散（随机抖动/顺序递增/防撞秒）、基准对齐与深度防残留清理开关</figcaption>
         </figure>
         <ul>
@@ -807,7 +808,7 @@
         <h2>四、功能详解 2：保时间复制</h2>
         <p>当你需要把文件或整个目录树复制到别处，但又不想让 Windows 把新副本的「创建时间」重置成今天时，切换到顶部 <strong>「保时间复制」</strong>。</p>
         <figure>
-          <img src="images/05-copy-preserve.png" alt="保时间复制界面" />
+          <img src="images/05-copy-preserve.png?v=1.0.0" alt="保时间复制界面" />
           <figcaption>保时间复制支持原样保留与双轨规则微调，支持运行中取消与复制后自动时间校验</figcaption>
         </figure>
         <ol>
@@ -824,11 +825,11 @@
           <strong>非常重要：</strong>普通压缩工具只记修改时间，微信/QQ/网盘直接传文件更是会把「创建时间」重置为对方接收当天。需要发给别人且保留创建时间时，务必在这里打包为保时间 ZIP！
         </div>
         <figure class="figure-compact">
-          <img src="images/06-archive-pack.png" alt="保时间压缩打包子页" />
+          <img src="images/06-archive-pack.png?v=1.0.0" alt="保时间压缩打包子页" />
           <figcaption>「压缩打包」：原生写入 NTFS 0x000a + 0x5455 时间头，默认同步压缩包自身时间为内部最新时间</figcaption>
         </figure>
         <figure class="figure-compact">
-          <img src="images/07-archive-extract.png" alt="保时间解压还原子页" />
+          <img src="images/07-archive-extract.png?v=1.0.0" alt="保时间解压还原子页" />
           <figcaption>「解压还原」：逐项还原文件夹与文件的创建时间、修改时间，并给出绿色「已还原」校验状态</figcaption>
         </figure>
         <ul>
@@ -842,12 +843,12 @@
         <h2>六、功能详解 4：备份管理与 SHA-256 校验还原</h2>
         <p>如果你在批量修改时选择了<strong>「原地修改」</strong>并保持勾选<strong>「修改前自动备份」</strong>，软件会在动手改文件之前，把原文件内容、文件属性（含只读/隐藏/系统）、原本的 NTFS 时间以及每份文件的 <strong>SHA-256 校验和</strong> 完整备份到本机 <code>%LOCALAPPDATA%\TimeForge\backups</code>。</p>
         <figure>
-          <img src="images/08-backup-restore.png" alt="备份还原界面" />
-          <figcaption>查看备份空间占用与文件清单，选中记录点击「一键还原」即可经 SHA-256 校验后原子恢复原件</figcaption>
+          <img src="images/08-backup-restore.png?v=1.0.0" alt="备份还原界面" />
+          <figcaption>支持「自定义备份目录」「打开备份目录」「查看文件清单」「清理旧备份」与 SHA-256 校验一键还原</figcaption>
         </figure>
         <ul>
-          <li><strong>空间管理与防爆盘</strong>：实时显示备份总占用空间，支持「清理旧备份（仅保留最近 N 份）」与「清理不完整孤儿快照」，备份前自动检查磁盘可用空间。</li>
-          <li><strong>逐文件清单与部分失败提示</strong>：可展开查看单次备份包含的文件明细；还原时如个别文件被占用，会以明确警告列出失败项而不中断其余文件还原。</li>
+          <li><strong>目录配置与空间管理</strong>：实时显示总批次数与占用空间，支持<strong>「自定义备份目录」</strong>、<strong>「打开备份目录」</strong>与<strong>「清理旧备份」</strong>（保留最近 N 份并自动清理不完整孤儿快照），备份前自动检测磁盘可用空间。</li>
+          <li><strong>查看文件清单与联动刷新</strong>：选中记录可点击<strong>「查看文件清单」</strong>核对逐文件原路径、大小与 SHA-256；点击<strong>「一键还原」</strong>后经校验原子恢复原件（支持中途取消），完成后<strong>自动刷新「批量修改」主表</strong>对应文件时间，若个别文件被占用会给出明确失败明细而不中断其余文件。</li>
         </ul>
       </section>
 
@@ -868,7 +869,7 @@
               <tr>
                 <td><strong>Office 新版 (OOXML)</strong></td>
                 <td><code>.docx</code> <code>.xlsx</code> <code>.pptx</code> <code>.docm</code> <code>.xlsm</code> <code>.pptm</code> <code>.dotx</code> <code>.xltx</code> <code>.potx</code> 新版 <code>.wps</code> <code>.et</code> <code>.dps</code></td>
-                <td><code>docProps/core.xml</code>、内部 ZIP 全部 XML 条目流式重写、可选正文批注/修订日期、<strong>数字签名保护（拒绝破坏签名文档）</strong>、Win32 NTFS</td>
+                <td><code>docProps/core.xml</code>、<code>custom.xml</code>（<code>vt:filetime</code>）、内部 ZIP 全部 XML 条目流式重写、可选正文批注/修订日期、嵌入对象（<code>word/embeddings/</code>）提示、<strong>数字签名保护（拒绝破坏签名文档）</strong>、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>Office 旧版 (OLE2)</strong></td>
@@ -883,7 +884,7 @@
               <tr>
                 <td><strong>图片（无损）</strong></td>
                 <td><code>.jpg</code> <code>.jpeg</code> <code>.png</code> <code>.webp</code> <code>.tiff</code> <code>.tif</code></td>
-                <td>EXIF（含 <code>OffsetTime*</code> 与 <code>GPSDateStamp</code>）、XMP、WebP 完整 <code>VP8X</code> 标志保留、PNG <code>tIME</code>/<code>tEXt</code>/压缩 <code>iTXt</code>、多页 TIFF 全帧与 ICC 保留、Win32 NTFS</td>
+                <td>EXIF（含 <code>OffsetTime*</code> 与 UTC <code>GPSDateStamp</code>）、全量 XMP（<code>tiff:DateTime</code>、<code>exif:DateTimeDigitized</code>、<code>Iptc4xmpCore:DateCreated</code>、<code>dc:date</code> 等）、WebP 完整 <code>VP8X</code> 标志保留、PNG <code>tIME</code>/<code>tEXt</code>/<code>zTXt</code>/压缩 <code>iTXt</code>、多页 TIFF 全帧与 ICC 保留、Win32 NTFS</td>
               </tr>
               <tr>
                 <td><strong>音视频媒体</strong></td>

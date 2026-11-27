@@ -75,8 +75,8 @@
 #### (1) 顶部导航、工具栏与 5 列文件表
 
 - **顶栏操作**：4 大功能页切换 + **「恢复默认」** 下拉菜单（重置当前页 / 全部页面恢复默认）+ **「关于」** 弹窗（查看版本、开源许可与一键打开日志目录 `%LOCALAPPDATA%\TimeForge\logs`）。
-- **工具栏与筛选**：支持 `添加文件`、`添加文件夹`、`重新检测`、`清空`，以及结果状态快捷筛选（全部 / 含警告 / 失败项）、**一键重试失败项**、**导出 CSV 处理报告** 与 **打开输出目录**。
-- **常用快捷键**：`Ctrl+O` 添加文件、`Ctrl+Shift+O` 添加文件夹、`F5` 重新检测、`Ctrl+Enter` 开始修改、`Ctrl+A` 全选、`Delete` 清空/移除。软件自动记住窗口大小、上次目录、自定义 `7z.exe` 路径与检测年份等偏好设置。
+- **工具栏与筛选**：支持 `添加文件`、`添加文件夹`、`重新检测`、`清空`、实时文件名搜索、列标题点击排序，以及状态快捷筛选（全部 / 含警告 / `仅看失败项`）、**`重试失败项`**、**`导出报告 (CSV)`** 与 **`打开输出目录`**。
+- **常用快捷键**：`Ctrl+O` 添加文件、`Ctrl+Shift+O` 添加文件夹、`Ctrl+1~4` 切换四大功能页、`Ctrl+Enter` 开始批量修改、`Esc` 取消当前任务、`Delete` 移除表格选中行（支持多选）。软件自动记住窗口大小、上次目录、自定义 `7z.exe` / 备份目录路径与检测年份等偏好设置。
 - **表头复选框与第 5 列状态**：点击表头左上角复选框可一键全选/反选；黄色 `含 2023 (N)` 表示外层或内部元数据残留旧年份，绿色 `正常` 表示无残留。
 
 #### (2) 查看文件内部隐藏时间详情
@@ -93,6 +93,7 @@
 
 ![单文件手动微调目标时间](docs/images/04-manual-override.png)
 
+- 实时校验「创建 ≤ 修改 ≤ 访问」顺序：若出现时间倒挂会主动高亮提醒，并可一键点击 **「自动对齐顺序」** 或 **「修改/访问对齐创建时间」** 快速修正。
 - 手动指定的文件在目标时间列会显示蓝色 `[手动]` 标记；右键 **「清除手动覆盖」** 或点击 **「恢复规则计算」** 即可撤销。
 
 #### (4) 右侧双轨独立规则、预设与「高级选项」
@@ -131,8 +132,9 @@
 
 ![备份还原界面](docs/images/08-backup-restore.png)
 
-- 选中备份记录可查看 **包含文件明细与总占用空间**，点击 **「一键还原」** 时自动核验 SHA-256 并以原子方式恢复原文件与时间戳。
-- 支持 **清理旧备份（仅保留最近 N 份）** 与 **清理不完整孤儿快照**，避免长期使用占用过多磁盘空间。
+- 顶栏实时显示备份批次数与总占用空间，支持 **「自定义备份目录」** 与 **「打开备份目录」**。
+- 选中备份记录可点击 **「查看文件清单」** 核对逐文件原路径、体积与 SHA-256；点击 **「一键还原」** 时自动核验 SHA-256 并以原子方式恢复原文件与时间戳（支持中途 **「取消还原」**，还原完成后**自动刷新主表**对应文件时间）。
+- 支持 **「清理旧备份」**（仅保留最近 N 份并清理不完整孤儿快照），避免长期使用占用过多磁盘空间。
 
 ---
 
@@ -142,10 +144,10 @@ TimeForge 通过文件魔数（Magic Bytes）与扩展名双重识别，所有�
 
 | 格式类别 | 支持扩展名 | 读取 / 改写与安全保护层级 |
 | --- | --- | --- |
-| **Office OOXML（新版）** | `.docx` `.xlsx` `.pptx` `.docm` `.xlsm` `.pptm` `.dotx` `.xltx` `.potx` 新版 `.wps` `.et` `.dps` | `docProps/core.xml`、ZIP 内部 XML 条目流式重写（不爆内存）、可选正文批注/修订日期、**自动检测并保护含 `_xmlsignatures`/`vbaSignature.bin` 的签名文档**、Win32 NTFS |
+| **Office OOXML（新版）** | `.docx` `.xlsx` `.pptx` `.docm` `.xlsm` `.pptm` `.dotx` `.xltx` `.potx` 新版 `.wps` `.et` `.dps` | `docProps/core.xml`、`docProps/custom.xml`（`vt:filetime`）、ZIP 内部 XML 条目流式重写、可选正文批注/修订日期、嵌入对象（`word/embeddings/`）提示、**自动检测并保护含 `_xmlsignatures`/`vbaSignature.bin` 的签名文档**、Win32 NTFS |
 | **Office OLE2（旧版）** | `.doc` `.xls` `.ppt` `.dot` `.xlt` `.pot` 旧版 `.wps` `.et` `.dps` | 复合文档 `\x05SummaryInformation` 流 FILETIME（支持 MiniFAT 小流原子修补；严格限定旧版 Office 后缀，不误伤 `.msi`/`.msg`）、Win32 NTFS |
 | **PDF 文档** | `.pdf` | PDF `/Info` 字典（保留原 `/Producer`/`/Creator`）、XMP 元数据、清理 `xmpMM:History` 与增量修订历史、**自动检测并拒绝改写带数字签名的电子发票/合同（`/Perms`/`/Sig`）**、Win32 NTFS |
-| **图片（无损处理）** | `.jpg` `.jpeg` `.png` `.tiff` `.tif` `.webp` | JPEG/WebP EXIF（含 `OffsetTime*` 与 `GPSDateStamp`）与 XMP（完整保留 WebP `VP8X` 透明/动画/ICC 标志）；PNG `tIME`/`tEXt`/压缩 `iTXt`；多页 TIFF 全帧与 ICC 保留；**不重编码像素**、Win32 NTFS |
+| **图片（无损处理）** | `.jpg` `.jpeg` `.png` `.tiff` `.tif` `.webp` | JPEG/WebP EXIF（含 `OffsetTime*` 与 UTC `GPSDateStamp`）与全量 XMP（`tiff:DateTime`、`exif:DateTimeDigitized`、`Iptc4xmpCore:DateCreated`、`dc:date` 等，完整保留 WebP `VP8X` 标志）；PNG `tIME`/`tEXt`/`zTXt`/压缩 `iTXt`；多页 TIFF 全帧与 ICC 保留；**不重编码像素**、Win32 NTFS |
 | **音视频媒体** | `.mp4` `.mov` `.m4a` `.m4v` `.3gp` `.mp3` `.flac` `.ogg` | MP4/MOV `mvhd`/`tkhd`/`mdhd` 原子（v0/v1）与 UTC `©day`（自动排除 HEIC/AVIF 等非视频品牌）；MP3 ID3v2；FLAC/OGG 日期标签；原子写入、Win32 NTFS |
 | **ZIP 压缩包** | `.zip` | 流式重写所有条目 DOS 时间与 NTFS `0x000a`/`0x5455` 扩展头（自动清理过期 ZIP64 偏移并防路径穿越与 Windows 保留设备名）、Win32 NTFS |
 | **其他普通文件 & 文件夹** | 任意格式（`.txt` `.md` `.csv` 等）与目录 | Win32 API 高精度创/改/访问时间（兼容只读/隐藏/系统属性并自动恢复；安全跳过符号链接与 NTFS 联接点；目录自底向上因果错开且不破坏未选中同级文件） |
